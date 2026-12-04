@@ -1,5 +1,6 @@
 /**
- * Build a compact ongeki alias table from public maimai / CHUNITHM alias lists.
+ * Build a compact ongeki alias table and LXNS HD-jacket map from public
+ * maimai / CHUNITHM lists.
  *
  * Sources (no tokens, public GETs only):
  *   - LXNS 落雪 舞萌 DX   GET https://maimai.lxns.net/api/v0/maimai/song/list
@@ -14,11 +15,13 @@
  * Mapping: normalised title (NFKC, case, kana width, punctuation). When the
  * same title belongs to more than one work, the artist string is used to
  * disambiguate. LUNATIC charts share a title with the regular chart and inherit
- * the same aliases. Ongeki-only songs simply get no entry.
+ * the same aliases and jacket. Ongeki-only songs simply get no entry.
+ * Jackets prefer maimai (400px) over CHUNITHM (300px) when both match.
  *
  * Manual overrides: src/music/ongeki-aliases.manual.json  { "add": { id: [] }, "remove": { id: [] } }
  *
  * Usage: node scripts/build-ongeki-aliases.mjs
+ * Optional: ONGEKI_MISSING_HD=/path/to.json writes the songs with no HD jacket.
  */
 import { writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -42,6 +45,7 @@ const DF_PROBES = [
   'https://www.diving-fish.com/api/maimaidxprober/alias',
   'https://www.diving-fish.com/api/maimaidxprober/alias/list',
 ];
+const IMAGE_NAME = /^[0-9A-Za-z_-]{1,64}\.(?:png|jpe?g|webp)$/;
 
 const SMALL = { ぁ: 'あ', ぃ: 'い', ぅ: 'う', ぇ: 'え', ぉ: 'お', っ: 'つ', ゃ: 'や', ゅ: 'ゆ', ょ: 'よ', ゎ: 'わ' };
 const STOP = new Set(['cv', 'feat', 'ft', 'vs', 'and', 'the', 'from', 'prod', 'ver', 'remix', 'cover', 'original', 'sega', 'song', 'music', '曲', '歌', 'より']);
@@ -78,6 +82,17 @@ function artistsCompatible(a, b) {
   return false;
 }
 
+/** Keep in sync with jacketId rules in src/music/lxns.ts. */
+export function lxnsJacketId(source, row) {
+  let id = row.id;
+  if (source === 'maimai' && id > 10000 && id < 100000) id %= 10000;
+  if (source === 'chunithm' && Array.isArray(row.difficulties)) {
+    const origin = row.difficulties.find(d => d && typeof d === 'object' && Number.isSafeInteger(d.origin_id) && d.origin_id > 0);
+    if (origin) id = origin.origin_id;
+  }
+  return id;
+}
+
 async function getJson(url) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 30_000);
@@ -108,7 +123,14 @@ function indexSource(songs, aliasRows, source) {
     if (!row || typeof row.title !== 'string' || !Number.isFinite(row.id)) continue;
     const title = looseText(row.title);
     if (!title) continue;
-    const rec = { source, id: row.id, title: row.title, artist: typeof row.artist === 'string' ? row.artist : '', aliases: aliases.get(row.id) ?? [] };
+    const rec = {
+      source,
+      id: row.id,
+      title: row.title,
+      artist: typeof row.artist === 'string' ? row.artist : '',
+      aliases: aliases.get(row.id) ?? [],
+      jacketId: lxnsJacketId(source, row),
+    };
     const list = byTitle.get(title);
     if (list) list.push(rec);
     else byTitle.set(title, [rec]);
@@ -148,7 +170,11 @@ function mergeManual(map, manual) {
   }
 }
 
-export function mapAliases(ongekiRows, maiSongs, maiAliases, chuSongs, chuAliases) {
+/**
+ * For each ongeki song that title-matches (and, when needed, artist-matches) a
+ * maimai or CHUNITHM work, the list of matched source records.
+ */
+export function matchCrossovers(ongekiRows, maiSongs, maiAliases, chuSongs, chuAliases) {
   const mai = indexSource(maiSongs, maiAliases, 'maimai');
   const chu = indexSource(chuSongs, chuAliases, 'chunithm');
   const ongekiByTitle = new Map();
@@ -162,7 +188,7 @@ export function mapAliases(ongekiRows, maiSongs, maiAliases, chuSongs, chuAliase
     else ongekiByTitle.set(title, [rec]);
   }
 
-  const map = new Map();
+  const matches = new Map();
   const stats = { ongeki: ongekiRows.length, matched: 0, withAliases: 0, skippedAmbiguous: 0 };
   for (const [title, ongekiGroup] of ongekiByTitle) {
     const cands = [...(mai.get(title) ?? []), ...(chu.get(title) ?? [])];
@@ -177,14 +203,71 @@ export function mapAliases(ongekiRows, maiSongs, maiAliases, chuSongs, chuAliase
         continue;
       }
       stats.matched++;
-      const aliases = uniqueAliases(matched.flatMap(c => c.aliases), title);
-      if (aliases.length) {
-        stats.withAliases++;
-        map.set(song.id, aliases);
-      }
+      matches.set(song.id, { titleLoose: title, matched });
+    }
+  }
+  return { matches, stats };
+}
+
+export function mapAliases(ongekiRows, maiSongs, maiAliases, chuSongs, chuAliases) {
+  const { matches, stats } = matchCrossovers(ongekiRows, maiSongs, maiAliases, chuSongs, chuAliases);
+  const map = new Map();
+  for (const [id, { titleLoose, matched }] of matches) {
+    const aliases = uniqueAliases(matched.flatMap(c => c.aliases), titleLoose);
+    if (aliases.length) {
+      stats.withAliases++;
+      map.set(id, aliases);
     }
   }
   return { map, stats };
+}
+
+/** Prefer maimai 400px over CHUNITHM 300px when both games match. */
+export function mapJackets(ongekiRows, maiSongs, maiAliases, chuSongs, chuAliases) {
+  const { matches, stats } = matchCrossovers(ongekiRows, maiSongs, maiAliases, chuSongs, chuAliases);
+  const map = new Map();
+  for (const [id, { matched }] of matches) {
+    const mai = matched.find(c => c.source === 'maimai');
+    const chu = matched.find(c => c.source === 'chunithm');
+    const rec = mai ?? chu;
+    if (rec) map.set(id, { game: rec.source, id: rec.jacketId });
+  }
+  return { map, stats };
+}
+
+function isLunatic(row) {
+  return String(row?.lunatic ?? '') === '1' || (!!String(row?.lev_lnt ?? '').trim() && !String(row?.lev_mas ?? '').trim());
+}
+
+function writeMissingHd(path, ongekiRows, jackets) {
+  const songs = [];
+  for (const row of ongekiRows) {
+    if (!row || typeof row.id !== 'string' || typeof row.title !== 'string') continue;
+    if (!IMAGE_NAME.test(String(row.image_url ?? '').trim())) continue;
+    if (jackets.has(row.id)) continue;
+    const wiki = typeof row.wikiwiki_url === 'string' && row.wikiwiki_url.trim() ? row.wikiwiki_url.trim() : null;
+    songs.push({
+      id: row.id,
+      title: row.title,
+      artist: typeof row.artist === 'string' ? row.artist : '',
+      version: typeof row.version === 'string' ? row.version : '',
+      image_url: String(row.image_url).trim(),
+      wikiwiki_url: wiki,
+      lunatic: isLunatic(row),
+    });
+  }
+  const values = [...jackets.values()];
+  const payload = {
+    generated: new Date().toISOString().slice(0, 10),
+    totalSongs: ongekiRows.filter(r => r && typeof r.id === 'string' && typeof r.title === 'string' && IMAGE_NAME.test(String(r.image_url ?? '').trim())).length,
+    hdSongs: jackets.size,
+    hdMaimai: values.filter(j => j.game === 'maimai').length,
+    hdChunithm: values.filter(j => j.game === 'chunithm').length,
+    missingHdSongs: songs.length,
+    songs,
+  };
+  writeFileSync(path, `${JSON.stringify(payload, null, 2)}\n`);
+  return payload;
 }
 
 async function probeDivingFish() {
@@ -207,35 +290,48 @@ async function main() {
     probeDivingFish(),
   ]);
   if (!Array.isArray(ongeki)) throw new Error('OTOGE DB catalog is not an array');
-  const { map, stats } = mapAliases(
-    ongeki,
-    readList(maiSongs, 'songs'),
-    readList(maiAliases, 'aliases'),
-    readList(chuSongs, 'songs'),
-    readList(chuAliases, 'aliases'),
-  );
+  const maiSongRows = readList(maiSongs, 'songs');
+  const maiAliasRows = readList(maiAliases, 'aliases');
+  const chuSongRows = readList(chuSongs, 'songs');
+  const chuAliasRows = readList(chuAliases, 'aliases');
+  const { map, stats } = mapAliases(ongeki, maiSongRows, maiAliasRows, chuSongRows, chuAliasRows);
+  const { map: jacketMap } = mapJackets(ongeki, maiSongRows, maiAliasRows, chuSongRows, chuAliasRows);
   if (existsSync(MANUAL)) mergeManual(map, JSON.parse(readFileSync(MANUAL, 'utf8')));
 
   const aliases = {};
   for (const id of [...map.keys()].sort()) aliases[id] = map.get(id);
+  const jackets = {};
+  for (const id of [...jacketMap.keys()].sort()) {
+    const rec = jacketMap.get(id);
+    jackets[id] = [rec.game === 'maimai' ? 'm' : 'c', rec.id];
+  }
   const sources = ['lxns-maimai', 'lxns-chunithm'];
   if (divingFish.available) sources.push('diving-fish');
   const payload = {
-    v: 1,
+    v: 2,
     generated: new Date().toISOString().slice(0, 10),
     sources,
     songs: Object.keys(aliases).length,
+    hdSongs: Object.keys(jackets).length,
     aliases,
+    jackets,
   };
   const json = `${JSON.stringify(payload)}\n`;
   writeFileSync(OUT, json);
   writeFileSync(OUT_SRC, json);
   const bytes = Buffer.byteLength(json);
+  const missingPath = process.env.ONGEKI_MISSING_HD;
+  const missing = missingPath ? writeMissingHd(missingPath, ongeki, jacketMap) : null;
   console.log(JSON.stringify({
     ...stats,
     songsWithAliases: payload.songs,
+    hdSongs: payload.hdSongs,
+    hdMaimai: missing ? missing.hdMaimai : [...jacketMap.values()].filter(j => j.game === 'maimai').length,
+    hdChunithm: missing ? missing.hdChunithm : [...jacketMap.values()].filter(j => j.game === 'chunithm').length,
+    missingHdSongs: missing ? missing.missingHdSongs : ongeki.length - jacketMap.size,
     bytes,
     written: [OUT, OUT_SRC],
+    missingHd: missingPath || undefined,
     sources,
     divingFish: divingFish.available ? divingFish.url : 'no public alias endpoint (skipped)',
     examples: Object.entries(aliases).slice(0, 5).map(([id, a]) => ({ id, aliases: a.slice(0, 5) })),

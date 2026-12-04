@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+// @ts-expect-error the build script is untyped ESM that Vitest can import directly
+import { mapJackets } from '../../scripts/build-ongeki-aliases.mjs';
 import generated from '../../src/music/ongeki-aliases.json';
-import { applyOngekiAliases, parseOngekiCatalog, searchOngeki } from '../../src/music/ongeki';
+import { applyOngekiAliases, parseOngekiCatalog, parseOngekiHdJacket, searchOngeki } from '../../src/music/ongeki';
 
 const row = (o: Record<string, string>) => ({ date_added: '20200101', lunatic: '', lev_mas: '12', lev_mas_i: '', lev_lnt: '', lev_lnt_i: '', version: 'ONGEKI', artist: '', image_url: 'aaaaaaaaaaaaaaaa.png', ...o });
 
@@ -46,5 +48,50 @@ describe('ongeki Chinese aliases', () => {
     expect(singularity.map(m => m.song.id)).toEqual(['601175']);
     expect(generated.sources).toEqual(['lxns-maimai', 'lxns-chunithm']);
     expect(generated.songs).toBeGreaterThan(400);
+    expect(generated.hdSongs).toBeGreaterThan(500);
+    expect(generated.jackets['500090']).toEqual(['m', 363]);
+    expect(generated.jackets['520210']).toEqual(['m', 779]);
+    expect(generated.jackets['520100']).toEqual(['c', 79]);
+    expect(generated.jackets['201370' as keyof typeof generated.jackets]).toBeUndefined();
+    expect(generated.jackets['601175']).toEqual(['c', 2485]);
+    expect(generated.jackets['400330' as keyof typeof generated.jackets]).toBeUndefined();
+  });
+
+  it('attaches a precomputed HD jacket and parses compact entries', () => {
+    expect(parseOngekiHdJacket(['m', 363])).toEqual({ game: 'maimai', id: 363 });
+    expect(parseOngekiHdJacket(['c', 79])).toEqual({ game: 'chunithm', id: 79 });
+    expect(parseOngekiHdJacket({ game: 'maimai', id: 1 })).toEqual({ game: 'maimai', id: 1 });
+    expect(parseOngekiHdJacket(['x', 1])).toBeUndefined();
+    const songs = applyOngekiAliases(parseOngekiCatalog([
+      row({ id: '500090', title: 'Oshama Scramble!', artist: 't+pazolite' }),
+      row({ id: '201370', title: '千本桜', artist: '黒うさP' }),
+    ]), { aliases: {}, jackets: { '500090': ['m', 363] } }, { add: {}, remove: {} });
+    expect(songs[0]!.hdJacket).toEqual({ game: 'maimai', id: 363 });
+    expect(songs[1]!.hdJacket).toBeUndefined();
+  });
+});
+
+describe('LXNS jacket mapping', () => {
+  it('prefers maimai over CHUNITHM and uses artist to split shared titles', () => {
+    const ongeki = [
+      { id: '500090', title: 'Oshama Scramble!', artist: 't+pazolite', image_url: 'cccccccccccccccc.png' },
+      { id: '601175', title: 'Singularity', artist: 'technoplanet', image_url: 'dddddddddddddddd.png' },
+      { id: '400330', title: 'Singularity', artist: 'ETIA.「Arcaea」', image_url: 'eeeeeeeeeeeeeeee.png' },
+      { id: '9', title: 'exclusive', artist: 'nobody', image_url: 'ffffffffffffffff.png' },
+    ];
+    const { map } = mapJackets(
+      ongeki,
+      [{ id: 363, title: 'Oshama Scramble!', artist: 't+pazolite' }, { id: 100363, title: 'Oshama Scramble!', artist: 't+pazolite' }],
+      [],
+      [
+        { id: 333, title: 'Oshama Scramble!', artist: 't+pazolite' },
+        { id: 2485, title: 'Singularity', artist: 'technoplanet' },
+      ],
+      [],
+    );
+    expect(map.get('500090')).toEqual({ game: 'maimai', id: 363 });
+    expect(map.get('601175')).toEqual({ game: 'chunithm', id: 2485 });
+    expect(map.has('400330')).toBe(false);
+    expect(map.has('9')).toBe(false);
   });
 });

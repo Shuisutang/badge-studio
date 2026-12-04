@@ -14,10 +14,15 @@ const cors = { 'access-control-allow-origin': '*' };
 
 async function mockOngeki(page: Page): Promise<string[]> {
   const requests: string[] = [];
+  const image = { body: fs.readFileSync(IMG('art400.jpg')), contentType: 'image/png', headers: cors };
   await page.route('https://otoge-db.net/**', route => {
     requests.push(route.request().url());
     if (route.request().url().endsWith('/music-ex.json')) return route.fulfill({ json: DATA, headers: cors });
-    return route.fulfill({ body: fs.readFileSync(IMG('art400.jpg')), contentType: 'image/png', headers: cors });
+    return route.fulfill(image);
+  });
+  await page.route('https://assets2.lxns.net/**', route => {
+    requests.push(route.request().url());
+    return route.fulfill(image);
   });
   return requests;
 }
@@ -39,25 +44,34 @@ test('searching, importing and exporting an ongeki jacket; nothing official load
   await page.locator('#musicQuery').fill('ラブリズム');
   await expect(page.locator('.music-title')).toHaveText('ＧＯ！ＧＯ！ラブリズム♥');
   await expect(page.locator('.music-size')).toHaveText('MAS 11+（11.8）');
+  await expect(page.locator('.music-hd')).toHaveText('高清：中二版');
   await page.locator('#musicQuery').fill('gogo');
   await expect(page.locator('.music-title').first()).toHaveText('ＧＯ！ＧＯ！ラブリズム♥');
   await page.locator('#musicQuery').fill('怒锤');
   await expect(page.locator('.music-title')).toHaveText('怒槌');
   await expect(page.locator('.music-alias')).toHaveText('别称：怒锤');
+  await expect(page.locator('.music-hd')).toHaveText('高清：舞萌版');
   await page.locator('#musicQuery').fill('牛奶');
   await expect(page.locator('.music-title')).toHaveText('Oshama Scramble!');
   await expect(page.locator('.music-alias')).toHaveText('别称：牛奶');
+  await expect(page.locator('.music-hd')).toHaveText('高清：舞萌版');
   await page.locator('#musicQuery').fill('fruits');
   await expect(page.locator('.music-size')).toHaveText('LUNATIC 14（14.3）');
   await expect(page.locator('.music-meta')).toContainText('bright MEMORY Act.1');
-  await page.locator('#musicQuery').fill('gogo');
+  await expect(page.locator('.music-hd')).toHaveText('高清：舞萌版');
+  await page.locator('#musicQuery').fill('千本桜');
+  await expect(page.locator('.music-title')).toHaveText('千本桜');
+  await expect(page.locator('.music-hd')).toHaveCount(0);
+  await page.locator('#musicQuery').fill('牛奶');
   await expect(page.locator('.music-art img')).toHaveCount(1);
   await expect.poll(() => page.locator('.music-art img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
-  await page.getByRole('button', { name: /^导入 ＧＯ/ }).click();
+  await expect.poll(() => page.locator('.music-art img').getAttribute('src')).toBe('https://assets2.lxns.net/maimai/jacket/363.png');
+  await page.getByRole('button', { name: '导入 Oshama Scramble!', exact: true }).click();
   await expect(page.locator('#musicDialog')).not.toBeVisible();
-  await expect(page.locator('.filename')).toHaveText('ＧＯ！ＧＯ！ラブリズム♥');
+  await expect(page.locator('.filename')).toHaveText('Oshama Scramble!');
   await expect(page.locator('#selection')).toContainText('原图 400×400');
-  expect(requests.at(-1)).toBe('https://otoge-db.net/ongeki/jacket/5a9758493362722b.png');
+  expect(requests.at(-1)).toBe('https://assets2.lxns.net/maimai/jacket/363.png');
+  await expect(page.locator('#toast')).toContainText('舞萌高清曲绘');
 
   await page.locator('#resolution').selectOption('1200');
   const [download] = await Promise.all([page.waitForEvent('download'), page.locator('#download').click()]);
@@ -68,13 +82,51 @@ test('searching, importing and exporting an ongeki jacket; nothing official load
   // Persisted work no longer depends on the network, and the catalog is reused from memory on re-open.
   await page.locator('#searchMusic').click();
   await expect(page.locator('#musicStatus')).toContainText('找到 1 首'); // dialog remembers the 音击 tab and query
-  const before = requests.length;
+  const catalogCalls = () => requests.filter(u => u.endsWith('/music-ex.json')).length;
+  expect(catalogCalls()).toBe(1);
   await page.locator('[data-music-game="ongeki"]').click();
   await page.locator('[data-music-game="maimai"]').click();
   await page.locator('[data-music-game="ongeki"]').click();
   await expect(page.locator('#musicStatus')).toContainText('找到 1 首');
-  expect(requests.length).toBe(before);
+  expect(catalogCalls()).toBe(1);
   await expect(page.locator('#musicQuery')).toHaveAttribute('placeholder', /罗马字/);
+});
+
+test('an ongeki-only song uses the 190px OTOGE DB jacket and shows the low-res import hint', async ({ page }) => {
+  const requests = await mockOngeki(page);
+  await openApp(page, false);
+  await page.locator('#emptySearchMusic').click();
+  await page.locator('[data-music-game="ongeki"]').click();
+  await expect(page.locator('#musicStatus')).toContainText('已读取 5 首音击歌曲');
+  await page.locator('#musicQuery').fill('千本桜');
+  await expect(page.locator('.music-title')).toHaveText('千本桜');
+  await expect(page.locator('.music-hd')).toHaveCount(0);
+  await expect.poll(() => page.locator('.music-art img').getAttribute('src')).toBe('https://otoge-db.net/ongeki/jacket/aaaaaaaaaaaaaaaa.png');
+  await page.getByRole('button', { name: '导入 千本桜', exact: true }).click();
+  await expect(page.locator('#musicDialog')).not.toBeVisible();
+  await expect(page.locator('.filename')).toHaveText('千本桜');
+  expect(requests.at(-1)).toBe('https://otoge-db.net/ongeki/jacket/aaaaaaaaaaaaaaaa.png');
+  expect(requests.some(u => u.includes('assets2.lxns.net') && u.includes('aaaaaaaaaaaaaaaa'))).toBe(false);
+  await expect(page.locator('#toast')).toContainText('可用「替换图片」换成高清图');
+});
+
+test('a failed LXNS jacket falls back to the OTOGE DB 190px file', async ({ page }) => {
+  const requests = await mockOngeki(page);
+  await page.route('https://assets2.lxns.net/maimai/jacket/363.png', route => {
+    requests.push(route.request().url());
+    return route.fulfill({ status: 503, headers: cors });
+  });
+  await openApp(page, false);
+  await page.locator('#emptySearchMusic').click();
+  await page.locator('[data-music-game="ongeki"]').click();
+  await page.locator('#musicQuery').fill('牛奶');
+  await expect(page.locator('.music-hd')).toHaveText('高清：舞萌版');
+  await page.getByRole('button', { name: '导入 Oshama Scramble!', exact: true }).click();
+  await expect(page.locator('#musicDialog')).not.toBeVisible();
+  await expect(page.locator('.filename')).toHaveText('Oshama Scramble!');
+  expect(requests).toContain('https://assets2.lxns.net/maimai/jacket/363.png');
+  expect(requests.at(-1)).toBe('https://otoge-db.net/ongeki/jacket/cccccccccccccccc.png');
+  await expect(page.locator('#toast')).toContainText('可用「替换图片」换成高清图');
 });
 
 test('ongeki failure shows a Chinese message, keeps the studio usable, and retry recovers', async ({ page }) => {

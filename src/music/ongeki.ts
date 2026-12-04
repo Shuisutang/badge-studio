@@ -2,6 +2,7 @@
  * O.N.G.E.K.I. song data from OTOGE DB (https://otoge-db.net), a public static JSON catalog.
  * The browser reads it directly (CORS is open); jackets are fetched only after the user picks a song.
  */
+import { fetchJacket, jacketUrl, type MusicGame } from './lxns';
 import generatedAliases from './ongeki-aliases.json';
 import manualAliases from './ongeki-aliases.manual.json';
 
@@ -21,7 +22,12 @@ export interface OngekiSong {
   added: string;
   lunatic: boolean;
   aliases: string[];
+  /** Precomputed LXNS maimai/CHUNITHM jacket when this title also exists there. */
+  hdJacket?: OngekiHdJacket;
 }
+export interface OngekiHdJacket { game: MusicGame; id: number }
+export type OngekiJacketSource = MusicGame | 'otoge-db';
+export interface OngekiJacketResult { file: File; source: OngekiJacketSource }
 export interface OngekiMatch { song: OngekiSong; rank: number; alias?: string }
 export interface OngekiCatalog { songs: OngekiSong[]; stale: boolean }
 
@@ -235,7 +241,27 @@ export function loadOngekiCatalog(refresh = false): Promise<OngekiCatalog> {
 
 /* ---------------------------------------------------------------- aliases (built at compile time from public LXNS lists) */
 
-export interface OngekiAliasBank { aliases?: Record<string, string[]>; add?: Record<string, string[]>; remove?: Record<string, string[]> }
+export interface OngekiAliasBank {
+  aliases?: Record<string, string[]>;
+  jackets?: Record<string, unknown>;
+  add?: Record<string, string[]>;
+  remove?: Record<string, string[]>;
+}
+
+export function parseOngekiHdJacket(raw: unknown): OngekiHdJacket | undefined {
+  if (Array.isArray(raw) && (raw[0] === 'm' || raw[0] === 'c' || raw[0] === 'maimai' || raw[0] === 'chunithm') && typeof raw[1] === 'number' && Number.isSafeInteger(raw[1]) && raw[1] > 0)
+    return { game: raw[0] === 'c' || raw[0] === 'chunithm' ? 'chunithm' : 'maimai', id: raw[1] };
+  if (isRecord(raw) && (raw.game === 'maimai' || raw.game === 'chunithm' || raw.game === 'm' || raw.game === 'c') && typeof raw.id === 'number' && Number.isSafeInteger(raw.id) && raw.id > 0)
+    return { game: raw.game === 'chunithm' || raw.game === 'c' ? 'chunithm' : 'maimai', id: raw.id };
+}
+
+export function ongekiHdLabel(hd: OngekiHdJacket): string {
+  return hd.game === 'maimai' ? '高清：舞萌版' : '高清：中二版';
+}
+
+export function ongekiHdJacketUrl(hd: OngekiHdJacket): string {
+  return jacketUrl(hd.game, hd.id);
+}
 
 function uniqued(values: string[], titleLoose = ''): string[] {
   const seen = new Set<string>();
@@ -268,7 +294,15 @@ export function applyOngekiAliases(
     const next = cur.filter(a => !drop.has(looseText(a)));
     if (next.length) map.set(id, next); else map.delete(id);
   }
-  for (const song of songs) song.aliases = map.get(song.id) ?? [];
+  const jackets = new Map<string, OngekiHdJacket>();
+  for (const [id, raw] of Object.entries(generated.jackets ?? {})) {
+    const hd = parseOngekiHdJacket(raw);
+    if (hd) jackets.set(id, hd);
+  }
+  for (const song of songs) {
+    song.aliases = map.get(song.id) ?? [];
+    song.hdJacket = jackets.get(song.id);
+  }
   return songs;
 }
 
@@ -353,14 +387,34 @@ export function ongekiJacketUrl(image: string): string {
   return `${BASE}/jacket/${image}`;
 }
 
-/**
- * Fetch as a blob and hand the editor a File: the canvas only ever sees a same-origin blob,
- * so exports can never be tainted, even if the host stopped sending CORS headers for images.
- */
-export async function fetchOngekiJacket(song: OngekiSong, signal: AbortSignal): Promise<File> {
-  const blob = await fetchWithTimeout(ongekiJacketUrl(song.image), r => r.blob(), signal);
+function jacketFile(song: OngekiSong, blob: Blob): File {
   if (!blob.type.startsWith('image/')) throw new Error('这首歌暂时没有可用曲绘，请换一首试试');
   if (blob.size > 12 * 1024 * 1024) throw new Error('资源过大，请改用本地图片');
   const name = song.title.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').trim() || song.id;
   return new File([blob], `${name}.png`, { type: blob.type });
+}
+
+/**
+ * Prefer a precomputed LXNS maimai (400) / CHUNITHM (300) jacket when one exists;
+ * fall back to the OTOGE DB 190px file if there is no mapping or the LXNS fetch fails.
+ * The editor only ever sees a same-origin blob, so exports stay untainted.
+ * Official / catalog jackets are fetched only when the user picks a song.
+ */
+export async function fetchOngekiJacket(song: OngekiSong, signal: AbortSignal): Promise<OngekiJacketResult> {
+  if (song.hdJacket) {
+    try {
+      const file = await fetchJacket(song.hdJacket.game, {
+        id: song.hdJacket.id,
+        title: song.title,
+        artist: song.artist,
+        aliases: [],
+        jacketId: song.hdJacket.id,
+      }, signal);
+      return { file, source: song.hdJacket.game };
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error;
+    }
+  }
+  const blob = await fetchWithTimeout(ongekiJacketUrl(song.image), r => r.blob(), signal);
+  return { file: jacketFile(song, blob), source: 'otoge-db' };
 }

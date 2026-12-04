@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { canonRomaji, levelLabel, loadOngekiCatalog, looseText, ongekiJacketUrl, parseOngekiCatalog, searchOngeki, toRomaji } from '../../src/music/ongeki';
+import { applyOngekiAliases, canonRomaji, fetchOngekiJacket, levelLabel, loadOngekiCatalog, looseText, ongekiJacketUrl, parseOngekiCatalog, searchOngeki, toRomaji } from '../../src/music/ongeki';
 
 const row = (o: Record<string, string>) => ({ date_added: '20200101', lunatic: '', lev_mas: '', lev_mas_i: '', lev_lnt: '', lev_lnt_i: '', version: 'ONGEKI', artist: '', ...o });
 const DATA = [
@@ -117,5 +117,55 @@ describe('catalog cache and failure', () => {
       await vi.advanceTimersByTimeAsync(200);
       expect(await result).toContain('超时');
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('ongeki HD jacket fetch', () => {
+  it('uses a mapped LXNS jacket and falls back to OTOGE DB when LXNS fails', async () => {
+    const [oshama, senbon] = applyOngekiAliases(parseOngekiCatalog([
+      row({ id: '500090', title: 'Oshama Scramble!', artist: 't+pazolite', image_url: 'cccccccccccccccc.png' }),
+      row({ id: '201370', title: '千本桜', artist: '黒うさP', image_url: 'aaaaaaaaaaaaaaaa.png' }),
+    ]), { aliases: {}, jackets: { '500090': ['m', 363] } }, { add: {}, remove: {} });
+    const fetchMock = vi.fn(async (url: string | URL) => {
+      const href = String(url);
+      if (href === 'https://assets2.lxns.net/maimai/jacket/363.png')
+        return new Response(new Uint8Array([1, 2, 3]), { headers: { 'content-type': 'image/png' } });
+      if (href.includes('otoge-db.net/ongeki/jacket/'))
+        return new Response(new Uint8Array([4, 5, 6]), { headers: { 'content-type': 'image/png' } });
+      throw new Error(`unexpected ${href}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const hd = await fetchOngekiJacket(oshama!, new AbortController().signal);
+    expect(hd.source).toBe('maimai');
+    expect(hd.file.size).toBe(3);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockImplementation(async (url: string | URL) => {
+      const href = String(url);
+      if (href.includes('assets2.lxns.net')) return new Response('nope', { status: 503 });
+      if (href.includes('otoge-db.net/ongeki/jacket/'))
+        return new Response(new Uint8Array([4, 5, 6]), { headers: { 'content-type': 'image/png' } });
+      throw new Error(`unexpected ${href}`);
+    });
+    const fallback = await fetchOngekiJacket(oshama!, new AbortController().signal);
+    expect(fallback.source).toBe('otoge-db');
+    expect(fallback.file.size).toBe(3);
+
+    const only = await fetchOngekiJacket(senbon!, new AbortController().signal);
+    expect(only.source).toBe('otoge-db');
+    expect(fetchMock.mock.calls.some((c: unknown[]) => String(c[0]).includes('assets2.lxns.net') && only.source === 'otoge-db')).toBe(true);
+  });
+
+  it('does not fall back when the user cancels an LXNS fetch', async () => {
+    const [oshama] = applyOngekiAliases(parseOngekiCatalog([
+      row({ id: '500090', title: 'Oshama Scramble!', image_url: 'cccccccccccccccc.png' }),
+    ]), { aliases: {}, jackets: { '500090': ['m', 363] } }, { add: {}, remove: {} });
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit) => new Promise((_, reject) => {
+      init.signal!.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    })));
+    const controller = new AbortController();
+    const pending = fetchOngekiJacket(oshama!, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
   });
 });

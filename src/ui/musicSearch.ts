@@ -1,5 +1,5 @@
 import { fetchJacket, jacketUrl, loadCatalog, searchSongs, type Catalog, type MusicGame } from '../music/lxns';
-import { fetchOngekiJacket, levelLabel, loadOngekiCatalog, ongekiJacketUrl, searchOngeki, type OngekiSong } from '../music/ongeki';
+import { fetchOngekiJacket, levelLabel, loadOngekiCatalog, ongekiHdJacketUrl, ongekiHdLabel, ongekiJacketUrl, searchOngeki, type OngekiJacketResult, type OngekiSong } from '../music/ongeki';
 import { $, el, toast } from './dom';
 
 type Source = MusicGame | 'ongeki';
@@ -176,7 +176,7 @@ export class MusicSearch {
       image.referrerPolicy = 'no-referrer';
       image.width = image.height = 72;
       image.addEventListener('error', () => { image.hidden = true; art.append(el('span', '', '暂无预览')); }, { once: true });
-      image.src = ongekiJacketUrl(song.image);
+      image.src = song.hdJacket ? ongekiHdJacketUrl(song.hdJacket) : ongekiJacketUrl(song.image);
       art.append(image);
       const info = el('div', 'music-info');
       info.append(
@@ -185,6 +185,7 @@ export class MusicSearch {
         el('span', 'music-size', levelLabel(song)),
       );
       if (alias) info.append(el('span', 'music-alias', `别称：${alias}`));
+      if (song.hdJacket) info.append(el('span', 'music-hd', ongekiHdLabel(song.hdJacket)));
       info.append(el('span', 'music-meta', song.version + (song.lunatic ? ' · LUNATIC' : '')));
       const button = el('button', 'btn small', '导入');
       button.type = 'button';
@@ -195,7 +196,7 @@ export class MusicSearch {
     }
   }
 
-  private async import(title: string, fetchFile: () => Promise<File>, button: HTMLButtonElement): Promise<void> {
+  private async import(title: string, fetchFile: () => Promise<File | OngekiJacketResult>, button: HTMLButtonElement): Promise<void> {
     if (this.importController) return;
     const controller = this.importController = new AbortController();
     this.fields.disabled = true;
@@ -204,11 +205,15 @@ export class MusicSearch {
     button.textContent = '导入中…';
     this.status.textContent = `正在导入 ${title}…`;
     try {
-      const file = await fetchFile();
+      const result = await fetchFile();
+      const file = result instanceof File ? result : result.file;
+      const source = result instanceof File ? null : result.source;
       controller.signal.throwIfAborted();
       await this.importImage(file, controller.signal);
       this.dialog.close();
-      toast(`已导入 ${title}，可用「替换图片」换成高清图`);
+      toast(source === 'maimai' ? `已导入 ${title}（舞萌高清曲绘）`
+        : source === 'chunithm' ? `已导入 ${title}（中二高清曲绘）`
+        : `已导入 ${title}，可用「替换图片」换成高清图`);
     } catch (error) {
       const message = error instanceof DOMException ? '曲绘图片无法读取' : error instanceof Error ? error.message : '曲绘导入失败';
       if (!controller.signal.aborted) this.status.textContent = `${message}；可以重试或上传本地图片`;
