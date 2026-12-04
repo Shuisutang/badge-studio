@@ -137,7 +137,7 @@ body.rotation-drag-active, body.rotation-drag-active * { -webkit-user-select: no
 .music-heading h2 { margin: 0 0 6px; font-size: 20px; }
 .music-heading p { margin: 0; color: var(--muted); font-size: 13px; }
 .music-dialog fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
-.music-games { max-width: 280px; margin-bottom: 12px; }
+.music-games { max-width: 420px; margin-bottom: 12px; }
 .music-games .mode { min-height: 42px; font-size: 13px; }
 .music-search-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 .music-search-row input { min-width: 0; font-size: 14px; }

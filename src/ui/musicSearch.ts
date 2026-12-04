@@ -1,5 +1,8 @@
-import { fetchJacket, jacketUrl, loadCatalog, searchSongs, type Catalog, type MusicGame, type Song } from '../music/lxns';
+import { fetchJacket, jacketUrl, loadCatalog, searchSongs, type Catalog, type MusicGame } from '../music/lxns';
+import { fetchOngekiJacket, levelLabel, loadOngekiCatalog, ongekiJacketUrl, searchOngeki, type OngekiSong } from '../music/ongeki';
 import { $, el, toast } from './dom';
+
+type Source = MusicGame | 'ongeki';
 
 export class MusicSearch {
   private readonly dialog = $<HTMLDialogElement>('musicDialog');
@@ -8,8 +11,9 @@ export class MusicSearch {
   private readonly status = $('musicStatus');
   private readonly retry = $<HTMLButtonElement>('musicRetry');
   private readonly fields = $<HTMLFieldSetElement>('musicFields');
-  private game: MusicGame = 'maimai';
+  private game: Source = 'maimai';
   private catalog: Catalog | null = null;
+  private ongeki: { songs: OngekiSong[]; stale: boolean } | null = null;
   private generation = 0;
   private searchTimer = 0;
   private importController: AbortController | null = null;
@@ -34,7 +38,8 @@ export class MusicSearch {
     });
     document.querySelectorAll<HTMLButtonElement>('[data-music-game]').forEach(button => button.addEventListener('click', () => {
       if (this.game === button.dataset.musicGame) return;
-      this.game = button.dataset.musicGame as MusicGame;
+      this.game = button.dataset.musicGame as Source;
+      this.syncSource();
       document.querySelectorAll('[data-music-game]').forEach(b => {
         const active = (b as HTMLElement).dataset.musicGame === this.game;
         b.setAttribute('aria-pressed', String(active));
@@ -54,6 +59,7 @@ export class MusicSearch {
     if (this.dialog.open || this.importController) return;
     this.lastFocus = document.activeElement as HTMLElement;
     this.dialog.showModal();
+    this.syncSource();
     this.query.focus();
     void this.load();
   }
@@ -66,11 +72,21 @@ export class MusicSearch {
   private async load(refresh = false): Promise<void> {
     const generation = ++this.generation;
     this.catalog = null;
+    this.ongeki = null;
     this.results.replaceChildren();
     this.retry.hidden = true;
-    this.status.textContent = '正在读取落雪曲库…';
+    this.status.textContent = this.game === 'ongeki' ? '正在读取 OTOGE DB 曲库…' : '正在读取落雪曲库…';
     this.results.setAttribute('aria-busy', 'true');
     try {
+      if (this.game === 'ongeki') {
+        const ongeki = await loadOngekiCatalog(refresh);
+        if (generation !== this.generation || !this.dialog.open) return;
+        this.ongeki = ongeki;
+        this.retry.textContent = '重新加载';
+        this.retry.hidden = !ongeki.stale;
+        this.search();
+        return;
+      }
       const catalog = await loadCatalog(this.game, refresh);
       if (generation !== this.generation || !this.dialog.open) return;
       this.catalog = catalog;
@@ -79,7 +95,8 @@ export class MusicSearch {
       this.search();
     } catch (error) {
       if (generation !== this.generation || !this.dialog.open) return;
-      this.status.textContent = error instanceof Error ? error.message : '曲库加载失败，请重试';
+      const message = error instanceof Error ? error.message : '曲库加载失败，请重试';
+      this.status.textContent = this.game === 'ongeki' ? `${message}。其他功能不受影响，也可以直接上传本地图片` : message;
       this.retry.textContent = '重新加载';
       this.retry.hidden = false;
     } finally {
@@ -88,6 +105,7 @@ export class MusicSearch {
   }
 
   private search(): void {
+    if (this.game === 'ongeki') { this.searchOngeki(); return; }
     if (!this.catalog || this.importController) return;
     this.results.replaceChildren();
     const query = this.query.value.trim();
@@ -115,7 +133,7 @@ export class MusicSearch {
         art.append(el('span', '', '暂无预览'));
         size.textContent = '预览未加载，可尝试导入';
       }, { once: true });
-      image.src = jacketUrl(this.game, song.jacketId);
+      image.src = jacketUrl(this.game as MusicGame, song.jacketId);
       art.append(image);
       info.append(el('strong', 'music-title', song.title), el('span', 'music-artist', `${song.artist} · ID ${song.id}`));
       if (alias) info.append(el('span', 'music-alias', `别称：${alias}`));
@@ -123,26 +141,73 @@ export class MusicSearch {
       const button = el('button', 'btn small', '导入');
       button.type = 'button';
       button.setAttribute('aria-label', `导入 ${song.title}`);
-      button.addEventListener('click', () => void this.import(song, button));
+      button.addEventListener('click', () => void this.import(song.title, () => fetchJacket(this.game as MusicGame, song, this.importController!.signal), button));
       row.append(art, info, button);
       this.results.append(row);
     }
   }
 
-  private async import(song: Song, button: HTMLButtonElement): Promise<void> {
+  private syncSource(): void {
+    const ongeki = this.game === 'ongeki';
+    document.querySelectorAll<HTMLElement>('[data-music-note]').forEach(n => { n.hidden = n.dataset.musicNote !== (ongeki ? 'ongeki' : 'lxns'); });
+    this.query.placeholder = ongeki ? '输入曲名、假名、罗马字或作者，例如 gogo、ラブリズム' : '输入曲名、别称、作者或歌曲 ID';
+    $('musicQueryLabel').textContent = ongeki ? '曲名、假名、罗马字或作者' : '曲名、别称、作者或歌曲 ID';
+  }
+
+  private searchOngeki(): void {
+    if (!this.ongeki || this.importController) return;
+    this.results.replaceChildren();
+    const query = this.query.value.trim();
+    const note = this.ongeki.stale ? ' · 网络不通，正在使用本机缓存的旧曲库' : '';
+    if (!query) {
+      this.status.textContent = `已读取 ${this.ongeki.songs.length} 首音击歌曲，输入曲名、假名、罗马字或作者${note}`;
+      return;
+    }
+    const matches = searchOngeki(this.ongeki.songs, query);
+    this.status.textContent = (matches.length ? `找到 ${matches.length} 首${matches.length > 20 ? '，显示前 20 首，请补充关键词' : ''}` : '没有找到，试试曲名里的一段假名、罗马字或作者名') + note;
+    for (const { song } of matches.slice(0, 20)) {
+      const row = el('li', 'music-result');
+      const art = el('div', 'music-art');
+      const image = el('img');
+      image.alt = `${song.title} 曲绘`;
+      image.loading = 'lazy';
+      image.decoding = 'async';
+      image.crossOrigin = 'anonymous';
+      image.referrerPolicy = 'no-referrer';
+      image.width = image.height = 72;
+      image.addEventListener('error', () => { image.hidden = true; art.append(el('span', '', '暂无预览')); }, { once: true });
+      image.src = ongekiJacketUrl(song.image);
+      art.append(image);
+      const info = el('div', 'music-info');
+      info.append(
+        el('strong', 'music-title', song.title),
+        el('span', 'music-artist', song.artist),
+        el('span', 'music-size', levelLabel(song)),
+        el('span', 'music-alias', song.version + (song.lunatic ? ' · LUNATIC' : '')),
+      );
+      const button = el('button', 'btn small', '导入');
+      button.type = 'button';
+      button.setAttribute('aria-label', `导入 ${song.title}${song.lunatic ? '（LUNATIC）' : ''}`);
+      button.addEventListener('click', () => void this.import(song.title, () => fetchOngekiJacket(song, this.importController!.signal), button));
+      row.append(art, info, button);
+      this.results.append(row);
+    }
+  }
+
+  private async import(title: string, fetchFile: () => Promise<File>, button: HTMLButtonElement): Promise<void> {
     if (this.importController) return;
     const controller = this.importController = new AbortController();
     this.fields.disabled = true;
     this.results.querySelectorAll('button').forEach(b => b.disabled = true);
     this.retry.disabled = true;
     button.textContent = '导入中…';
-    this.status.textContent = `正在导入 ${song.title}…`;
+    this.status.textContent = `正在导入 ${title}…`;
     try {
-      const file = await fetchJacket(this.game, song, controller.signal);
+      const file = await fetchFile();
       controller.signal.throwIfAborted();
       await this.importImage(file, controller.signal);
       this.dialog.close();
-      toast(`已导入 ${song.title}，可用「替换图片」换成高清图`);
+      toast(`已导入 ${title}，可用「替换图片」换成高清图`);
     } catch (error) {
       const message = error instanceof DOMException ? '曲绘图片无法读取' : error instanceof Error ? error.message : '曲绘导入失败';
       if (!controller.signal.aborted) this.status.textContent = `${message}；可以重试或上传本地图片`;

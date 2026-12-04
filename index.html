@@ -349,8 +349,9 @@
           <div class="toggle-row music-games" role="group" aria-label="选择游戏">
             <button type="button" class="mode active" data-music-game="maimai" aria-pressed="true">舞萌 DX</button>
             <button type="button" class="mode" data-music-game="chunithm" aria-pressed="false">中二节奏</button>
+            <button type="button" class="mode" data-music-game="ongeki" aria-pressed="false">音击</button>
           </div>
-          <label class="sr-only" for="musicQuery">曲名、别称、作者或歌曲 ID</label>
+          <label id="musicQueryLabel" class="sr-only" for="musicQuery">曲名、别称、作者或歌曲 ID</label>
           <div class="music-search-row">
             <input id="musicQuery" class="text-field" type="search" placeholder="输入曲名、别称、作者或歌曲 ID" autocomplete="off" maxlength="120" />
             <button type="submit" class="btn primary">搜索</button>
@@ -359,7 +360,10 @@
       </form>
       <div class="music-status-row"><p id="musicStatus" role="status" aria-live="polite"></p><button type="button" id="musicRetry" class="inline-link" hidden>重新加载</button></div>
       <ul id="musicResults" class="music-results" aria-label="曲绘搜索结果" aria-busy="false"></ul>
-      <p id="musicNote" class="music-note">曲库、别称和曲绘来自 <a href="https://maimai.lxns.net" target="_blank" rel="noopener noreferrer">落雪咖啡屋</a>，搜索与导入需要联网。曲绘通常仅 300～400px，适合样机预览；可在导入后替换高清图片。</p>
+      <p id="musicNote" class="music-note">
+        <span data-music-note="lxns">曲库、别称和曲绘来自 <a href="https://maimai.lxns.net" target="_blank" rel="noopener noreferrer">落雪咖啡屋</a>，搜索与导入需要联网。曲绘通常仅 300～400px，适合样机预览；可在导入后替换高清图片。</span>
+        <span data-music-note="ongeki" hidden>曲库数据：<a href="https://otoge-db.net/" target="_blank" rel="noopener noreferrer">OTOGE DB</a>。曲绘仅在你选中歌曲后读取，约 190px，适合样机预览；可在导入后替换高清图片。</span>
+      </p>
     </dialog>
     <div id="dropOverlay" class="drop-overlay" hidden><div>松开鼠标导入图片</div></div>
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
