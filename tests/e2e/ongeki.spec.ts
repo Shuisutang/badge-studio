@@ -7,6 +7,8 @@ const DATA = [
   row({ id: '520100', title: 'ＧＯ！ＧＯ！ラブリズム♥', title_sort: 'GOGOラフリスム', artist: '片霧烈火オンザみんマンション', image_url: '5a9758493362722b.png', lev_mas: '11+', lev_mas_i: '11.8' }),
   row({ id: '950125', title: 'トリドリ⇒モリモリ！Lovely fruits☆', title_sort: 'トリトリモリモリLOVELYFRUITS', artist: '曲：やしきん', image_url: 'ef2d214b5e453e44.png', lunatic: '1', lev_lnt: '14', lev_lnt_i: '14.3', version: 'bright MEMORY Act.1' }),
   row({ id: '201370', title: '千本桜', title_sort: 'センホンサクラ', artist: '黒うさP', image_url: 'aaaaaaaaaaaaaaaa.png', lev_mas: '11+', lev_mas_i: '11.9' }),
+  row({ id: '520210', title: '怒槌', title_sort: 'イカツチ', artist: '光吉猛修', image_url: 'bbbbbbbbbbbbbbbb.png', lev_mas: '14', lev_mas_i: '14.1' }),
+  row({ id: '500090', title: 'Oshama Scramble!', title_sort: 'オシャマスクランブル', artist: 't+pazolite', image_url: 'cccccccccccccccc.png', lev_mas: '13+', lev_mas_i: '13.8' }),
 ];
 const cors = { 'access-control-allow-origin': '*' };
 
@@ -27,7 +29,7 @@ test('searching, importing and exporting an ongeki jacket; nothing official load
   await expect(page.locator('#musicStatus')).toContainText('已读取');
   expect(requests).toHaveLength(0); // default tab is the other source; no ongeki traffic yet
   await page.locator('[data-music-game="ongeki"]').click();
-  await expect(page.locator('#musicStatus')).toContainText('已读取 3 首音击歌曲');
+  await expect(page.locator('#musicStatus')).toContainText('已读取 5 首音击歌曲');
   expect(requests).toHaveLength(1);
   expect(requests[0]).toBe('https://otoge-db.net/ongeki/data/music-ex.json');
   await expect(page.locator('.music-result')).toHaveCount(0); // no jackets until a query is typed
@@ -39,9 +41,15 @@ test('searching, importing and exporting an ongeki jacket; nothing official load
   await expect(page.locator('.music-size')).toHaveText('MAS 11+（11.8）');
   await page.locator('#musicQuery').fill('gogo');
   await expect(page.locator('.music-title').first()).toHaveText('ＧＯ！ＧＯ！ラブリズム♥');
+  await page.locator('#musicQuery').fill('怒锤');
+  await expect(page.locator('.music-title')).toHaveText('怒槌');
+  await expect(page.locator('.music-alias')).toHaveText('别称：怒锤');
+  await page.locator('#musicQuery').fill('牛奶');
+  await expect(page.locator('.music-title')).toHaveText('Oshama Scramble!');
+  await expect(page.locator('.music-alias')).toHaveText('别称：牛奶');
   await page.locator('#musicQuery').fill('fruits');
   await expect(page.locator('.music-size')).toHaveText('LUNATIC 14（14.3）');
-  await expect(page.locator('.music-alias')).toContainText('bright MEMORY Act.1');
+  await expect(page.locator('.music-meta')).toContainText('bright MEMORY Act.1');
   await page.locator('#musicQuery').fill('gogo');
   await expect(page.locator('.music-art img')).toHaveCount(1);
   await expect.poll(() => page.locator('.music-art img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth)).toBeGreaterThan(0);
@@ -86,7 +94,7 @@ test('ongeki failure shows a Chinese message, keeps the studio usable, and retry
   await page.locator('#searchMusic').click();
   fail = false;
   await page.locator('#musicRetry').click();
-  await expect(page.locator('#musicStatus')).toContainText('已读取 3 首音击歌曲');
+  await expect(page.locator('#musicStatus')).toContainText('已读取 5 首音击歌曲');
   await expect(page.locator('#musicRetry')).toBeHidden();
 });
 

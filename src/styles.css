@@ -151,7 +151,8 @@ body.rotation-drag-active, body.rotation-drag-active * { -webkit-user-select: no
 .music-art img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .music-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .music-title { font-size: 14px; overflow-wrap: anywhere; }
-.music-artist, .music-alias, .music-size { font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.music-artist, .music-alias, .music-size, .music-meta { font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.music-meta { color: var(--muted); }
 .music-artist { color: var(--muted); }
 .music-alias { color: #7257a6; }
 .music-size { color: #96601c; font-variant-numeric: tabular-nums; }

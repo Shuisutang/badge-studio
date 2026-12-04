@@ -2,6 +2,9 @@
  * O.N.G.E.K.I. song data from OTOGE DB (https://otoge-db.net), a public static JSON catalog.
  * The browser reads it directly (CORS is open); jackets are fetched only after the user picks a song.
  */
+import generatedAliases from './ongeki-aliases.json';
+import manualAliases from './ongeki-aliases.manual.json';
+
 export interface OngekiSong {
   id: string;
   title: string;
@@ -17,8 +20,9 @@ export interface OngekiSong {
   version: string;
   added: string;
   lunatic: boolean;
+  aliases: string[];
 }
-export interface OngekiMatch { song: OngekiSong; rank: number }
+export interface OngekiMatch { song: OngekiSong; rank: number; alias?: string }
 export interface OngekiCatalog { songs: OngekiSong[]; stale: boolean }
 
 const BASE = 'https://otoge-db.net/ongeki';
@@ -126,7 +130,7 @@ function keysOf(song: OngekiSong): Keys {
       romaLoose: unvoice(titleR) + '|' + unvoice(sortR),
       all: '',
     };
-    keys.all = `${keys.title}|${keys.sort}|${keys.artist}|${keys.roma}|${song.id}`;
+    keys.all = `${keys.title}|${keys.sort}|${keys.artist}|${keys.roma}|${song.id}|${song.aliases.map(looseText).join('|')}`;
     keyCache.set(song, keys);
   }
   return keys;
@@ -154,6 +158,7 @@ export function parseOngekiCatalog(data: unknown): OngekiSong[] {
       version: str(row.version),
       added: str(row.date_added),
       lunatic: str(row.lunatic) === '1' || (!!str(row.lev_lnt) && !str(row.lev_mas)),
+      aliases: [],
     });
   }
   if (!songs.length) throw new Error('OTOGE DB 曲库暂时为空，请稍后重试');
@@ -213,18 +218,58 @@ export function loadOngekiCatalog(refresh = false): Promise<OngekiCatalog> {
   if (!memory) {
     const cached = refresh ? null : readCache();
     const pending: Promise<OngekiCatalog> = cached && Date.now() - cached.t < CACHE_FRESH_MS
-      ? Promise.resolve({ songs: cached.songs, stale: false })
+      ? Promise.resolve({ songs: applyOngekiAliases(cached.songs), stale: false })
       : fetchWithTimeout(DATA_URL, async r => parseOngekiCatalog(await r.json() as unknown))
-        .then(songs => { writeCache(songs); return { songs, stale: false }; })
+        .then(songs => { writeCache(songs); return { songs: applyOngekiAliases(songs), stale: false }; })
         .catch((error: unknown) => {
           const fallback = cached ?? readCache();
-          if (fallback) return { songs: fallback.songs, stale: true };
+          if (fallback) return { songs: applyOngekiAliases(fallback.songs), stale: true };
           throw error;
         });
     memory = pending;
     void pending.catch(() => { if (memory === pending) memory = null; });
   }
   return memory;
+}
+
+
+/* ---------------------------------------------------------------- aliases (built at compile time from public LXNS lists) */
+
+export interface OngekiAliasBank { aliases?: Record<string, string[]>; add?: Record<string, string[]>; remove?: Record<string, string[]> }
+
+function uniqued(values: string[], titleLoose = ''): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of values) {
+    const text = raw.trim();
+    const key = looseText(text);
+    if (!key || key === titleLoose || seen.has(key)) continue;
+    seen.add(key);
+    out.push(text);
+  }
+  return out;
+}
+
+/** Attach prebuilt + hand-maintained aliases. Safe to call more than once. Does not fetch anything. */
+export function applyOngekiAliases(
+  songs: OngekiSong[],
+  generated: OngekiAliasBank = generatedAliases,
+  manual: OngekiAliasBank = manualAliases,
+): OngekiSong[] {
+  const map = new Map<string, string[]>();
+  const bank = generated.aliases ?? generated.add ?? {};
+  for (const [id, list] of Object.entries(bank)) if (Array.isArray(list)) map.set(id, uniqued(list));
+  for (const [id, list] of Object.entries(manual.add ?? {})) if (Array.isArray(list)) map.set(id, uniqued([...(map.get(id) ?? []), ...list]));
+  for (const [id, list] of Object.entries(manual.remove ?? {})) {
+    if (!Array.isArray(list)) continue;
+    const drop = new Set(list.map(looseText));
+    const cur = map.get(id);
+    if (!cur) continue;
+    const next = cur.filter(a => !drop.has(looseText(a)));
+    if (next.length) map.set(id, next); else map.delete(id);
+  }
+  for (const song of songs) song.aliases = map.get(song.id) ?? [];
+  return songs;
 }
 
 /* ---------------------------------------------------------------- search */
@@ -243,8 +288,9 @@ function approxIncludes(haystack: string, needle: string, k: number): boolean {
 }
 
 /**
- * Ranks: 0 ID · 1 title exact · 2 title prefix · 3 title contains · 4 reading contains ·
- * 4.5 romaji prefix · 5 romaji contains · 6 artist · 7 romaji ignoring dakuten · 8 every word somewhere · 9 one or two typos.
+ * Ranks: 0 exact alias · 1 alias prefix · 2 alias contains · 3 ID · 4 title exact ·
+ * 5 title prefix · 6 title contains · 7 reading · 7.5 romaji prefix · 8 romaji contains ·
+ * 9 artist · 10 romaji ignoring dakuten · 11 every word · 12 one or two typos.
  */
 export function searchOngeki(songs: readonly OngekiSong[], query: string): OngekiMatch[] {
   const q = looseText(query);
@@ -257,18 +303,25 @@ export function searchOngeki(songs: readonly OngekiSong[], query: string): Ongek
   const fuzzy: OngekiMatch[] = [];
   for (const song of songs) {
     const k = keysOf(song);
+    const aliasExact = song.aliases.find(a => looseText(a) === q);
+    const aliasPrefix = aliasExact ? undefined : song.aliases.find(a => looseText(a).startsWith(q));
+    const aliasContains = aliasExact || aliasPrefix ? undefined : song.aliases.find(a => looseText(a).includes(q));
+    const alias = aliasExact ?? aliasPrefix ?? aliasContains;
     let rank = -1;
-    if (song.id === query.trim()) rank = 0;
-    else if (k.title === q) rank = 1;
-    else if (k.title.startsWith(q)) rank = 2;
-    else if (k.title.includes(q)) rank = 3;
-    else if (k.sort.includes(q)) rank = 4;
-    else if (r.length >= 2 && k.roma.split('|').some(part => part.startsWith(r))) rank = 4.5;
-    else if (r.length >= 2 && k.roma.includes(r)) rank = 5;
-    else if (k.artist.includes(q)) rank = 6;
-    else if (r.length >= 3 && k.romaLoose.includes(unvoice(r))) rank = 7;
-    if (rank >= 0) { exact.push({ song, rank }); continue; }
-    if (words.length > 1 && words.every((w, i) => k.all.includes(w) || (wordRomaji[i] ? k.roma.includes(wordRomaji[i]!) : false))) fuzzy.push({ song, rank: 8 });
+    if (aliasExact) rank = 0;
+    else if (aliasPrefix) rank = 1;
+    else if (aliasContains) rank = 2;
+    else if (song.id === query.trim()) rank = 3;
+    else if (k.title === q) rank = 4;
+    else if (k.title.startsWith(q)) rank = 5;
+    else if (k.title.includes(q)) rank = 6;
+    else if (k.sort.includes(q)) rank = 7;
+    else if (r.length >= 2 && k.roma.split('|').some(part => part.startsWith(r))) rank = 7.5;
+    else if (r.length >= 2 && k.roma.includes(r)) rank = 8;
+    else if (k.artist.includes(q)) rank = 9;
+    else if (r.length >= 3 && k.romaLoose.includes(unvoice(r))) rank = 10;
+    if (rank >= 0) { exact.push({ song, rank, alias }); continue; }
+    if (words.length > 1 && words.every((w, i) => k.all.includes(w) || (wordRomaji[i] ? k.roma.includes(wordRomaji[i]!) : false))) fuzzy.push({ song, rank: 11, alias });
   }
   let out = exact.concat(fuzzy);
   const needle = ascii ? r : q;
@@ -277,7 +330,7 @@ export function searchOngeki(songs: readonly OngekiSong[], query: string): Ongek
     for (const song of songs) {
       const keys = keysOf(song);
       const stacks = ascii ? [keys.title, keys.roma.split('|')[0]!, keys.roma.split('|')[1]!] : [keys.title, keys.sort];
-      if (stacks.some(h => h && approxIncludes(h, needle, k))) out.push({ song, rank: 9 });
+      if (stacks.some(h => h && approxIncludes(h, needle, k))) out.push({ song, rank: 12 });
     }
   }
   out = out.sort((a, b) => a.rank - b.rank || Number(a.song.lunatic) - Number(b.song.lunatic) || b.song.added.localeCompare(a.song.added) || a.song.id.localeCompare(b.song.id));

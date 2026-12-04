@@ -150,8 +150,8 @@ export class MusicSearch {
   private syncSource(): void {
     const ongeki = this.game === 'ongeki';
     document.querySelectorAll<HTMLElement>('[data-music-note]').forEach(n => { n.hidden = n.dataset.musicNote !== (ongeki ? 'ongeki' : 'lxns'); });
-    this.query.placeholder = ongeki ? '输入曲名、假名、罗马字或作者，例如 gogo、ラブリズム' : '输入曲名、别称、作者或歌曲 ID';
-    $('musicQueryLabel').textContent = ongeki ? '曲名、假名、罗马字或作者' : '曲名、别称、作者或歌曲 ID';
+    this.query.placeholder = ongeki ? '输入曲名、别称、假名或罗马字，例如 怒锤、牛奶、gogo' : '输入曲名、别称、作者或歌曲 ID';
+    $('musicQueryLabel').textContent = ongeki ? '曲名、别称、假名、罗马字或作者' : '曲名、别称、作者或歌曲 ID';
   }
 
   private searchOngeki(): void {
@@ -160,12 +160,12 @@ export class MusicSearch {
     const query = this.query.value.trim();
     const note = this.ongeki.stale ? ' · 网络不通，正在使用本机缓存的旧曲库' : '';
     if (!query) {
-      this.status.textContent = `已读取 ${this.ongeki.songs.length} 首音击歌曲，输入曲名、假名、罗马字或作者${note}`;
+      this.status.textContent = `已读取 ${this.ongeki.songs.length} 首音击歌曲，输入曲名、别称、假名、罗马字或作者${note}`;
       return;
     }
     const matches = searchOngeki(this.ongeki.songs, query);
-    this.status.textContent = (matches.length ? `找到 ${matches.length} 首${matches.length > 20 ? '，显示前 20 首，请补充关键词' : ''}` : '没有找到，试试曲名里的一段假名、罗马字或作者名') + note;
-    for (const { song } of matches.slice(0, 20)) {
+    this.status.textContent = (matches.length ? `找到 ${matches.length} 首${matches.length > 20 ? '，显示前 20 首，请补充关键词' : ''}` : '没有找到，试试中文别称、曲名、假名或罗马字') + note;
+    for (const { song, alias } of matches.slice(0, 20)) {
       const row = el('li', 'music-result');
       const art = el('div', 'music-art');
       const image = el('img');
@@ -183,8 +183,9 @@ export class MusicSearch {
         el('strong', 'music-title', song.title),
         el('span', 'music-artist', song.artist),
         el('span', 'music-size', levelLabel(song)),
-        el('span', 'music-alias', song.version + (song.lunatic ? ' · LUNATIC' : '')),
       );
+      if (alias) info.append(el('span', 'music-alias', `别称：${alias}`));
+      info.append(el('span', 'music-meta', song.version + (song.lunatic ? ' · LUNATIC' : '')));
       const button = el('button', 'btn small', '导入');
       button.type = 'button';
       button.setAttribute('aria-label', `导入 ${song.title}${song.lunatic ? '（LUNATIC）' : ''}`);
