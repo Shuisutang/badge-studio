@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { automaticTint, extractColors, hexToRgb, overlayTint, rgbToHex } from '../../src/color/color';
+import { LEGACY_TINT_LIFT, TIN_TINT_LIFT, TIN_TINT_SAT, automaticTint, automaticTintLegacy, extractColors, hexToRgb, overlayTint, rgbToHex } from '../../src/color/color';
 import type { RGB } from '../../src/model/types';
 
 const S = 64;
@@ -43,9 +43,24 @@ describe('extractColors', () => {
 
 describe('tints', () => {
   const colors = { sample: [10, 10, 10] as RGB, center: [10, 10, 10] as RGB, dominant: [200, 100, 50] as RGB };
-  it('lifts the dominant colour 13% toward white like v16', () => {
-    const t = automaticTint(colors);
+  it('legacy tint still lifts the dominant colour 13% toward white like v16', () => {
+    const t = automaticTintLegacy(colors);
+    expect(LEGACY_TINT_LIFT).toBe(0.13);
     expect(t[0]).toBeCloseTo(200 * 0.87 + 255 * 0.13);
+  });
+  it('tin tint keeps hue, is more saturated than the dominant and barely lighter', () => {
+    const t = automaticTint(colors);
+    const sat = (c: RGB) => (Math.max(...c) - Math.min(...c)) / Math.max(...c);
+    expect(TIN_TINT_LIFT).toBeLessThan(LEGACY_TINT_LIFT);
+    expect(TIN_TINT_SAT).toBeGreaterThan(1);
+    expect(sat(t)).toBeGreaterThan(sat(colors.dominant));
+    expect(t[0]).toBeGreaterThan(t[1]);
+    expect(t[1]).toBeGreaterThan(t[2]);
+  });
+  it('acrylic keeps the legacy auto tint, tin styles use the new one', () => {
+    for (const style of ['rounded', 'square', 'tilted'] as const)
+      expect(overlayTint({ style, overlayMode: 'auto', overlayCustom: '#000000' }, colors)).toEqual(automaticTint(colors));
+    expect(overlayTint({ style: 'acrylic', overlayMode: 'auto', overlayCustom: '#000000' }, colors)).toEqual(automaticTintLegacy(colors));
   });
   it('respects the per-image mode', () => {
     expect(overlayTint({ overlayMode: 'white', overlayCustom: '#123456' }, colors)).toEqual([255, 255, 255]);

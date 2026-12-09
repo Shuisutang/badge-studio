@@ -403,9 +403,9 @@ function drawBadge(ctx: Ctx, input: RenderInput, dim: number): void {
     ctx.clip('evenodd');
     ctx.fillStyle = css(tint, g.overlayAlpha / 100);
     ctx.fillRect(sheet.x, sheet.y, sheet.w, sheet.h);
-    // Official prints wash the frame toward white so the main panel stands out
-    // (auto colour only: a hand-picked frame colour is used as chosen).
-    if (s.overlayMode === 'auto') {
+    // Light white wash on the frame (auto colour only: a hand-picked colour is used
+    // as chosen). Kept small, since a strong film read as washed out vs official.
+    if (s.overlayMode === 'auto' && TIN_RING_LIFT > 0) {
       ctx.fillStyle = `rgba(255,255,255,${TIN_RING_LIFT * (g.overlayAlpha / 100)})`;
       ctx.fillRect(sheet.x, sheet.y, sheet.w, sheet.h);
     }

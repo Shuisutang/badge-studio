@@ -1,4 +1,4 @@
-import { automaticTint, overlayTint, rgbToHex } from '../color/color';
+import { overlayTint, rgbToHex } from '../color/color';
 import { LOOK_PRESETS, matchPreset } from '../model/presets';
 import { DEFAULT_ITEM, TILT_PRESET } from '../model/defaults';
 import type { Store } from '../model/store';
@@ -226,7 +226,7 @@ export class Controls {
       b.classList.toggle('active', on);
       if (b.tagName === 'BUTTON') b.setAttribute('aria-checked', String(on));
     });
-    $('autoDot').style.background = rgbToHex(automaticTint(it.colors));
+    $('autoDot').style.background = rgbToHex(overlayTint({ ...st, overlayMode: 'auto' }, it.colors));
     $<HTMLInputElement>('overlayColor').value = hex.toLowerCase();
     $('overlayHex').textContent = hex;
     this.colorPanel.sync(it, hex, st.overlayMode === 'custom');

@@ -95,12 +95,58 @@ export function css(arr: RGB, a = 1): string {
   return `rgba(${arr[0] | 0},${arr[1] | 0},${arr[2] | 0},${a})`;
 }
 
-/** A small lightness lift keeps the artwork hue and improves differentiation. */
-export function automaticTint(colors: ColorSamples): RGB {
-  return lerp(colors.dominant, [255, 255, 255], 0.13);
+/** Legacy v16 tint: dominant colour lifted 13% toward white. Still used by acrylic. */
+export const LEGACY_TINT_LIFT = 0.13;
+/**
+ * Tin badges: share of white mixed into the auto frame colour (was 0.13). Kept
+ * small so the printed frame keeps the artwork's own hue, like the official tins.
+ */
+export const TIN_TINT_LIFT = 0.05;
+/** Tin badges: mild HSL saturation lift of the dominant colour (1 = none); lightness and hue are kept. */
+export const TIN_TINT_SAT = 1.2;
+
+function rgbToHsl([r, g, b]: RGB): [number, number, number] {
+  r /= 255; g /= 255; b /= 255;
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  const l = (mx + mn) / 2;
+  const d = mx - mn;
+  if (d === 0) return [0, 0, l];
+  const s = d / (1 - Math.abs(2 * l - 1));
+  let h: number;
+  if (mx === r) h = ((g - b) / d) % 6;
+  else if (mx === g) h = (b - r) / d + 2;
+  else h = (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, s, l];
 }
 
-export function overlayTint(settings: Pick<ItemSettings, 'overlayMode' | 'overlayCustom'>, colors: ColorSamples): RGB {
+function hslToRgb(h: number, s: number, l: number): RGB {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
+}
+
+/** Keep hue and lightness, raise saturation by `k` (capped at 1). */
+export function saturate(rgb: RGB, k: number): RGB {
+  const [h, s, l] = rgbToHsl(rgb);
+  return hslToRgb(h, Math.min(1, s * k), l);
+}
+
+/** Legacy auto tint (v16): a small lift toward white. */
+export function automaticTintLegacy(colors: ColorSamples): RGB {
+  return lerp(colors.dominant, [255, 255, 255], LEGACY_TINT_LIFT);
+}
+
+/** Auto tint for tin badges: artwork hue, slightly more saturated, only a faint white lift. */
+export function automaticTint(colors: ColorSamples): RGB {
+  return lerp(saturate(colors.dominant, TIN_TINT_SAT), [255, 255, 255], TIN_TINT_LIFT);
+}
+
+type TintSettings = Pick<ItemSettings, 'overlayMode' | 'overlayCustom'> & Partial<Pick<ItemSettings, 'style'>>;
+
+export function overlayTint(settings: TintSettings, colors: ColorSamples): RGB {
   switch (settings.overlayMode) {
     case 'custom':
       return hexToRgb(settings.overlayCustom);
@@ -109,6 +155,7 @@ export function overlayTint(settings: Pick<ItemSettings, 'overlayMode' | 'overla
     case 'black':
       return [0, 0, 0];
     default:
-      return automaticTint(colors);
+      // Acrylic keeps its own glaze, tuned with the legacy lift; only tin badges change.
+      return settings.style === 'acrylic' ? automaticTintLegacy(colors) : automaticTint(colors);
   }
 }

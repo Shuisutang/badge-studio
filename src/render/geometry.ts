@@ -96,8 +96,13 @@ export const SQUARE_CORNER = 12;
 export const SQUARE_RING_K = 0.78;
 export const TIN_OUTER_K = 1.14;
 export const TILT_PANEL_K = 0.96;
-/** extra white wash on the printed frame, × 叠色浓度 (official frames read milky) */
-export const TIN_RING_LIFT = 0.5;
+/**
+ * Extra white wash on the printed frame in auto colour, x 叠色浓度 (default 45% ->
+ * 18% white). Was 0.5 (22.5%). Together with the smaller tint lift and a mild
+ * saturation lift (color.ts) this brings the frame to CC's official reference
+ * sheet: mean saturation ~0.33, lightness ~0.65.
+ */
+export const TIN_RING_LIFT = 0.4;
 
 /** Printed frame width of a tin badge for the chosen style. */
 export function tinRing(style: BadgeStyle, ring: number): number {
