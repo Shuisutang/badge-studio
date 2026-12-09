@@ -68,7 +68,7 @@ export function artPanelGeometry(
   zoom = 100,
 ): PanelGeometry {
   const deg = style === 'tilted' ? rotation || 0 : 0;
-  const size = (artSize / 100) * Math.min(1, zoom / 100) * (style === 'tilted' ? TILT_PANEL_K : 1);
+  const size = (artSize / 100) * Math.min(1, zoom / 100) * (style === 'tilted' ? TILT_PANEL_K : 1) * styleArtBase(style);
   const absAngle = (Math.abs(deg) * Math.PI) / 180;
   const bboxFactor = Math.abs(Math.cos(absAngle)) + Math.abs(Math.sin(absAngle));
   const limit = outerLimit || box.w;
@@ -96,6 +96,22 @@ export const SQUARE_CORNER = 12;
 export const SQUARE_RING_K = 0.78;
 export const TIN_OUTER_K = 1.14;
 export const TILT_PANEL_K = 0.96;
+
+/**
+ * Per-style 主图尺寸 baseline (Dec 2026, per CC): at slider 100% the centre art
+ * renders at 95% of the previous size for 圆角 and 直角, and at 98% of the
+ * previous size for 旋转 (on top of TILT_PANEL_K). 亚克力 is unchanged. The
+ * slider itself still reads 100%.
+ */
+export const STYLE_ART_BASE: Record<BadgeStyle, number> = {
+  rounded: 0.95,
+  square: 0.95,
+  tilted: 0.98,
+  acrylic: 1,
+};
+export function styleArtBase(style: BadgeStyle): number {
+  return STYLE_ART_BASE[style] ?? 1;
+}
 /** extra white wash on the printed frame, × 叠色浓度 (official frames read milky) */
 export const TIN_RING_LIFT = 0.5;
 

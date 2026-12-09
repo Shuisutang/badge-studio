@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { TILT_PRESET } from '../../src/model/defaults';
-import { TILT_PANEL_K, acrylicHoleCenter, artPanelGeometry, fitRect, panRange } from '../../src/render/geometry';
+import { STYLE_ART_BASE, TILT_PANEL_K, acrylicHoleCenter, artPanelGeometry, fitRect, panRange } from '../../src/render/geometry';
 
 const box = { x: 100, y: 100, w: 600, h: 600 };
 const P = { fit: 'cover' as const, zoom: 100, offsetX: 0, offsetY: 0 };
@@ -34,9 +34,12 @@ describe('fitRect', () => {
 });
 
 describe('artPanelGeometry', () => {
-  it('is untouched at 0° / 100%', () => {
+  it('uses the per-style baseline at 0° / 100% (圆角 95%, 亚克力 unchanged)', () => {
     const g = artPanelGeometry('rounded', 0, 100, box, 40);
-    expect(g).toMatchObject({ deg: 0, panelW: 600, panelH: 600, corner: 40 });
+    expect(g).toMatchObject({ deg: 0, panelW: 570, panelH: 570, corner: 40 });
+    const a = artPanelGeometry('acrylic', 0, 100, box, 40);
+    expect(a.panelW).toBeCloseTo(600);
+    expect(STYLE_ART_BASE).toEqual({ rounded: 0.95, square: 0.95, tilted: 0.98, acrylic: 1 });
   });
   it('auto-shrinks a tilted panel so corners stay inside', () => {
     const g = artPanelGeometry('tilted', -12, 100, box, 40, 724);
@@ -44,13 +47,13 @@ describe('artPanelGeometry', () => {
     expect(g.corner).toBe(1);
   });
   it('lets the user oversize on purpose (>100%)', () => {
-    expect(artPanelGeometry('tilted', 20, 110, box, 40).panelW).toBeCloseTo(660 * TILT_PANEL_K);
+    expect(artPanelGeometry('tilted', 20, 110, box, 40).panelW).toBeCloseTo(660 * TILT_PANEL_K * 0.98);
   });
   it('only the 旋转 style rotates (and sits slightly smaller)', () => {
     expect(artPanelGeometry('rounded', -3, 100, box, 40).deg).toBe(0);
     const t = artPanelGeometry('tilted', TILT_PRESET, 100, box, 40, 724);
     expect(t.deg).toBe(TILT_PRESET);
-    expect(t.panelW).toBeCloseTo(600 * TILT_PANEL_K);
+    expect(t.panelW).toBeCloseTo(600 * TILT_PANEL_K * 0.98);
   });
   it('never rotates square or acrylic', () => {
     expect(artPanelGeometry('square', 20, 100, box, 1).deg).toBe(0);
