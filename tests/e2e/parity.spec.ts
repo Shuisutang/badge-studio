@@ -14,7 +14,6 @@ interface Case {
   img: string | null; // null = built-in demo
   style?: 'rounded' | 'square' | 'acrylic';
   rotation?: number;
-  artSize?: number;
   ranges?: Record<string, number>;
   copyright?: boolean;
   no3d?: boolean;
@@ -31,14 +30,16 @@ interface Case {
  * and the main panel is masked out and the old rounded+rotation case is gone
  * (covered by unit tests and features.spec.ts instead).
  */
+// At 100% the current rounded badge uses 95% of v16's original panel width.
+// Keep this independent of production constants to catch geometry regressions.
+const LEGACY_PANEL_PERCENT = 95;
 const FLAT = { gloss: 0 };
 const CASES: Case[] = [
   { name: 'demo-rounded', img: null, no3d: true, ranges: FLAT },
   { name: 'red-rounded', img: 'red.png', no3d: true, ranges: FLAT },
   { name: 'square-rounded', img: 'square.png', no3d: true, ranges: FLAT },
   { name: 'photo-rounded', img: 'photo.webp', no3d: true, ranges: FLAT },
-  // artSize ≠ 100 is intentionally different now (tint window follows the panel), see coupling.spec.ts
-  { name: 'square-size110', img: 'square.png', artSize: 100, no3d: true, ranges: { ...FLAT, ring: 20 } },
+  { name: 'square-thin-ring', img: 'square.png', no3d: true, ranges: { ...FLAT, ring: 20 } },
   { name: 'square-look', img: 'square.png', no3d: true, ranges: { gloss: 0, radius: 120, ring: 70, overlayAlpha: 70 } },
   { name: 'blue-copyright', img: 'blue.png', copyright: true, no3d: true, ranges: FLAT },
 ];
@@ -56,7 +57,7 @@ async function applyCase(page: Page, c: Case, legacy: boolean): Promise<void> {
       [id, v] as const,
     );
   if (c.rotation) await set('rotation', c.rotation);
-  if (c.artSize) await set('artSize', c.artSize);
+  if (legacy) await set('artSize', LEGACY_PANEL_PERCENT);
   for (const [k, v] of Object.entries(c.ranges ?? {})) await set(k, v);
   if (c.no3d) await page.locator('#threeDEnabled').uncheck();
   if (c.copyright) await page.locator('#copyrightEnabled').check();
@@ -100,10 +101,11 @@ for (const c of CASES) {
     const radius = c.ranges?.radius ?? 84;
     const innerR = Math.max(6, radius - ring * 0.85);
     const pad = 3;
+    const inset = ring + (F.w - 2 * ring) * (1 - LEGACY_PANEL_PERCENT / 100) / 2 + pad;
     const framed = (px: number, py: number) => {
       const inFace = px >= F.x - pad && px < F.x + F.w + pad && py >= F.y - pad && py < F.y + F.h + pad;
       if (!inFace) return false;
-      const x0 = F.x + ring + pad, y0 = F.y + ring + pad, x1 = F.x + F.w - ring - pad, y1 = F.y + F.h - ring - pad;
+      const x0 = F.x + inset, y0 = F.y + inset, x1 = F.x + F.w - inset, y1 = F.y + F.h - inset;
       if (px < x0 || px >= x1 || py < y0 || py >= y1) return true;
       const cx = px < x0 + innerR ? x0 + innerR : px > x1 - innerR ? x1 - innerR : px;
       const cy = py < y0 + innerR ? y0 + innerR : py > y1 - innerR ? y1 - innerR : py;

@@ -57,9 +57,40 @@ function done(tx: IDBTransaction): Promise<void> {
 
 export class SaveConflict extends Error {}
 let revision = 0;
+const recoveryKey = DB + ':pending';
+let pending: { items: SavedItem[]; meta: SavedMeta } | null = null;
+
+// A reload can interrupt IndexedDB before the revision check returns. Keep
+// only the unfinished edits in this tab. Original files stay in IndexedDB.
+window.addEventListener('pagehide', () => {
+  if (!pending) return;
+  const { items, meta } = pending;
+  try {
+    sessionStorage.setItem(recoveryKey, JSON.stringify({
+      revision, items, globals: meta.globals, selectedId: meta.selectedId,
+    }));
+  } catch {
+    // Session storage may be unavailable or full.
+  }
+});
+
+function readPending() {
+  try {
+    const raw = sessionStorage.getItem(recoveryKey);
+    if (!raw) return;
+    sessionStorage.removeItem(recoveryKey);
+    const draft = JSON.parse(raw);
+    if (draft.revision === revision && Array.isArray(draft.items)) {
+      return draft as Pick<SavedMeta, 'globals' | 'selectedId'> & { items: SavedItem[] };
+    }
+  } catch {
+    // Fall back to the committed records.
+  }
+}
 
 /** Compare and write in the same transaction, including blob membership. */
 export async function save(items: SavedItem[], blobs: Map<string, Blob>, meta: SavedMeta): Promise<void> {
+  pending = { items, meta };
   const d = await db();
   const tx = d.transaction([ITEMS, BLOBS, META], 'readwrite');
   const metadata = tx.objectStore(META);
@@ -84,6 +115,7 @@ export async function save(items: SavedItem[], blobs: Map<string, Blob>, meta: S
     metadata.put(revision + 1, 'revision');
   };
   await done(tx);
+  if (pending?.items === items) pending = null;
   if (conflict) throw new SaveConflict();
   revision++;
   persistedBlobs = blobs;
@@ -105,17 +137,22 @@ export async function load(): Promise<{ items: RestoredItem[]; meta: SavedMeta |
     if (b instanceof Blob) blobMap.set(k, b);
   });
   persistedBlobs = new Map(blobMap);
-  const items: RestoredItem[] = ((itemsReq.result as SavedItem[]) ?? [])
+  const draft = readPending();
+  const records = itemsReq.result as SavedItem[];
+  const edits = new Map(draft?.items.map(item => [item.id, item]));
+  const items: RestoredItem[] = records
     .filter((i) => i && typeof i.id === 'string' && blobMap.has(i.id))
     .map((i) => ({
       id: i.id,
       name: String(i.name ?? '图片'),
-      order: Number(i.order) || 0,
-      settings: migrateItemSettings(i.settings, Number(i.schema) || 1),
+      order: Number(edits.get(i.id)?.order ?? i.order) || 0,
+      settings: edits.has(i.id) ? migrateItemSettings(edits.get(i.id)?.settings, ITEM_SCHEMA)
+        : migrateItemSettings(i.settings, Number(i.schema) || 1),
       blob: blobMap.get(i.id)!,
     }))
     .sort((a, b) => a.order - b.order);
-  const m = metaReq.result as Partial<SavedMeta> | undefined;
+  const m = draft ? { ...metaReq.result, globals: draft.globals, selectedId: draft.selectedId }
+    : metaReq.result as Partial<SavedMeta> | undefined;
   const meta: SavedMeta | null = m
     ? {
         globals: sanitizeGlobals(m.globals),
@@ -124,6 +161,15 @@ export async function load(): Promise<{ items: RestoredItem[]; meta: SavedMeta |
         markName: typeof m.markName === 'string' ? m.markName : '',
       }
     : null;
+  if (draft && meta) {
+    const recovered = items.map(({ id, name, order, settings }) => ({ id, name, order, settings }));
+    try {
+      await save(recovered, blobMap, meta);
+    } catch (err) {
+      if (err instanceof SaveConflict) return load();
+      // Keep the recovered work available for export even when writes fail.
+    }
+  }
   return { items, meta };
 }
 
