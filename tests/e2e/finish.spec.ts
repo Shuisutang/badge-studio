@@ -41,6 +41,32 @@ test('film changes only the 3D surface, including after reload', async ({ page }
   await expect(page.locator('#finishStrength')).toHaveValue('100');
 });
 
+test('acrylic ignores saved film and preserves individual tin finishes on batch apply', async ({ page }) => {
+  await openApp(page, false);
+  await upload(page, ['square.png', 'red.png']);
+  await page.evaluate(async () => {
+    const { store, saveNow } = window.__badge!;
+    store.updateItem(store.selected!.id, { style: 'acrylic', finish: 'holo', finishStrength: 90 });
+    await saveNow();
+  });
+  await page.reload();
+  await page.locator('#applyAll').click();
+  await page.locator('#view3d').click();
+  await page.waitForSelector('#modal3d[data-ready]');
+  await expect(page.locator('.m3d-film')).toBeHidden();
+  await expect(page.locator('.m3d-note')).toBeHidden();
+  expect(await page.evaluate(() => window.__badge!.preview3d.input()?.finishStrength)).toBe(0);
+  await page.locator('#m3dClose').click();
+  await page.locator('[data-style="rounded"]').click();
+  await page.locator('#view3d').click();
+  await expect(page.locator('[data-finish="holo"]')).toBeVisible();
+  await expect(page.locator('[data-finish="holo"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('#m3dClose').click();
+  await page.locator('#nextItem').click();
+  await expect(page.locator('[data-style="acrylic"]')).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.__badge!.store.selected!.settings.finish)).toBe('standard');
+});
+
 test('drag on the preview, undo the gesture and fold the gallery', async ({ page }) => {
   await openApp(page, false);
   await upload(page, ['wide.jpg']);

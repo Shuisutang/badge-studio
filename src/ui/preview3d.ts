@@ -77,8 +77,8 @@ export class Preview3D {
       sidePrint,
       inkMask,
       style: it.settings.style,
-      finish: it.settings.finish,
-      finishStrength: it.settings.finishStrength,
+      finish: it.settings.style === 'acrylic' ? 'standard' : it.settings.finish,
+      finishStrength: it.settings.style === 'acrylic' ? 0 : it.settings.finishStrength,
       radius: g.radius,
       hole: it.settings.acrylicHole,
       bevel: g.threeDEnabled ? g.bevel / 100 : 0,
@@ -95,6 +95,7 @@ export class Preview3D {
       return;
     }
     this.lastFocus = document.activeElement as HTMLElement | null;
+    this.modal.classList.toggle('is-acrylic', input.style === 'acrylic');
     this.modal.hidden = false;
     document.querySelector<HTMLElement>('main')!.inert = true;
     document.querySelector<HTMLElement>('header')!.inert = true;

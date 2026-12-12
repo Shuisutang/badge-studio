@@ -447,6 +447,7 @@ body.picking #view3d, body.picking .preview-bg .nav { visibility: hidden; }
 .m3d-loading { position: absolute; inset: 0; display: grid; place-content: center; grid-auto-flow: column; gap: 10px; align-items: center; color: var(--muted); font-size: 13px; }
 .m3d-film { display: flex; align-items: center; justify-content: center; gap: 18px; padding: 12px 16px 4px; background: #fff; border-top: 1px solid var(--line); }
 .m3d-film .label { margin: 0; }
+.modal3d.is-acrylic .m3d-film, .modal3d.is-acrylic .m3d-note { display: none; }
 .m3d-film .film-options { width: min(100%, 300px); }
 .m3d-film #finishOptions { width: 190px; }
 .m3d-film input { display: block; margin-top: 8px; }

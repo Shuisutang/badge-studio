@@ -323,7 +323,6 @@ export function createViewer(host: HTMLElement, first: ViewerInput): Viewer {
       envMapIntensity: 0.85,
     });
     // The cut edge is subtly less polished than the faces, and catches the strip lights.
-    trackSurface(mat);
     const edgeMat = mat.clone();
     edgeMat.roughness = 0.085;
     edgeMat.envMapIntensity = 1.25;

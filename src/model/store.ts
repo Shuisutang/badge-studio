@@ -117,7 +117,11 @@ export class Store {
     const src = this.items.find((i) => i.id === fromId);
     if (!src) return 0;
     const patch: Partial<ItemSettings> = {};
-    for (const k of SHARED_STYLE_KEYS) (patch as Record<string, unknown>)[k] = src.settings[k];
+    for (const k of SHARED_STYLE_KEYS) {
+      // Acrylic has no film. Keep each artwork's last tin finish for switching back.
+      if (src.settings.style === 'acrylic' && (k === 'finish' || k === 'finishStrength')) continue;
+      (patch as Record<string, unknown>)[k] = src.settings[k];
+    }
     let n = 0;
     for (const it of this.items) {
       if (it === src) continue;
