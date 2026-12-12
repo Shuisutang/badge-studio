@@ -1,3 +1,4 @@
+import { printDimensions, withDensity, type PrintSpec } from './print';
 import { zip } from 'fflate';
 import { decodeForExport } from '../image/load';
 import type { BadgeItem, Drawable, GlobalSettings } from '../model/types';
@@ -26,7 +27,7 @@ export function download(blob: Blob, name: string): void {
 }
 
 /** Render one badge at export resolution from a fresh full-quality decode. */
-export async function renderItemPng(item: BadgeItem, globals: GlobalSettings, mark: Drawable | null, size: number): Promise<Blob> {
+export async function renderItemPng(item: BadgeItem, globals: GlobalSettings, mark: Drawable | null, size: number, spec?: PrintSpec): Promise<Blob> {
   let bmp: ImageBitmap | null = null;
   try {
     let src: Drawable = item.preview;
@@ -39,10 +40,12 @@ export async function renderItemPng(item: BadgeItem, globals: GlobalSettings, ma
     const ctx = c.getContext('2d');
     if (!ctx) throw new Error('Canvas 不可用');
     ctx.imageSmoothingQuality = 'high';
-    renderBadge(ctx, { src, settings: item.settings, colors: item.colors, globals, mark }, size);
+    const print = spec ? printDimensions(spec, item.settings.style) : null;
+    renderBadge(ctx, { src, settings: item.settings, colors: item.colors, globals, mark,
+      printOnly: !!spec, artwork: !!spec, bleed: print?.margin }, size);
     const blob = await canvasToBlob(c);
     c.width = c.height = 0; // release the backing store promptly
-    return blob;
+    return spec ? withDensity(blob, spec.dpi) : blob;
   } finally {
     bmp?.close();
   }
@@ -85,21 +88,26 @@ export async function exportZip(
   globals: GlobalSettings,
   mark: Drawable | null,
   onProgress: (done: number, total: number) => void,
+  spec?: PrintSpec,
 ): Promise<Blob> {
   const names = uniqueNames(
     items.map((i) => i.name),
-    SINGLE_SUFFIX,
+    spec ? '_印刷图.png' : SINGLE_SUFFIX,
   );
   const files: Record<string, [Uint8Array, { level: 0 }]> = {};
-  const total = items.length + 1;
+  const total = items.length + (spec ? 0 : 1);
   for (let i = 0; i < items.length; i++) {
     onProgress(i, total);
-    const blob = await renderItemPng(items[i]!, globals, mark, globals.resolution);
+    const item = items[i]!;
+    const size = spec ? printDimensions(spec, item.settings.style).pixels : globals.resolution;
+    const blob = await renderItemPng(item, globals, mark, size, spec);
     files[names[i]!] = [new Uint8Array(await blob.arrayBuffer()), { level: 0 }];
     await new Promise((r) => setTimeout(r, 0)); // keep the UI responsive
   }
-  onProgress(items.length, total);
-  files[SHEET_NAME] = [new Uint8Array(await (await renderSheet(items, globals, mark)).arrayBuffer()), { level: 0 }];
+  if (!spec) {
+    onProgress(items.length, total);
+    files[SHEET_NAME] = [new Uint8Array(await (await renderSheet(items, globals, mark)).arrayBuffer()), { level: 0 }];
+  }
   const data = await new Promise<Uint8Array>((resolve, reject) => zip(files, (err, out) => (err ? reject(err) : resolve(out))));
   onProgress(total, total);
   return new Blob([data as BlobPart], { type: 'application/zip' });

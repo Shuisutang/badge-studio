@@ -29,6 +29,11 @@ export function initSettingsSheet(): void {
       select(tabs[(i + d + tabs.length) % tabs.length]!.dataset.tab!, true);
     });
   });
+  $('mobileExport').addEventListener('click', () => {
+    root.classList.add('collapsed');
+    $('sheetToggle').setAttribute('aria-expanded', 'false');
+    $('previewActions').scrollIntoView({ block: 'center' });
+  });
   $('sheetToggle').addEventListener('click', () => {
     const collapsed = root.classList.toggle('collapsed');
     $('sheetToggle').setAttribute('aria-expanded', String(!collapsed));

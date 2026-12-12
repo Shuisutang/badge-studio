@@ -28,6 +28,8 @@ export const DEFAULT_GLOBALS: Readonly<GlobalSettings> = Object.freeze({
 
 export const DEFAULT_ITEM: Readonly<ItemSettings> = Object.freeze({
   style: 'rounded',
+  finish: 'standard',
+  finishStrength: 65,
   rotation: 0,
   artSize: 100,
   acrylicHole: true,
@@ -46,6 +48,7 @@ export const DEFAULT_ITEM: Readonly<ItemSettings> = Object.freeze({
 
 /** Numeric ranges, shared by the UI sliders and by sanitising restored/imported data. */
 export const RANGES = {
+  finishStrength: [0, 100],
   rotation: [-30, 30],
   artSize: [65, 110],
   acrylicOutlineWidth: [0, 10],
@@ -105,6 +108,8 @@ export function sanitizeItemSettings(raw: unknown): ItemSettings {
   const d = DEFAULT_ITEM;
   return {
     style: oneOf<BadgeStyle>(r.style, ['rounded', 'square', 'tilted', 'acrylic'], d.style),
+    finish: oneOf<ItemSettings['finish']>(r.finish, ['standard', 'matte', 'gloss', 'holo'], d.finish),
+    finishStrength: num(r.finishStrength, d.finishStrength, RANGES.finishStrength),
     rotation: Math.round(num(r.rotation, d.rotation, RANGES.rotation)),
     artSize: Math.round(num(r.artSize, d.artSize, RANGES.artSize)),
     acrylicHole: typeof r.acrylicHole === 'boolean' ? r.acrylicHole : d.acrylicHole,
@@ -164,5 +169,5 @@ export function sanitizeGlobals(raw: unknown): GlobalSettings {
 }
 
 /** Per-image composition fields that "apply to all" copies. Offsets and colour stay per image. */
-export const SHARED_STYLE_KEYS = ['style', 'rotation', 'artSize', 'acrylicHole', 'acrylicOutlineWidth', 'acrylicOutlineColor', 'acrylicOutlineOpacity', 'acrylicBackgroundBrightness', 'fit', 'zoom'] as const satisfies readonly (keyof ItemSettings)[];
+export const SHARED_STYLE_KEYS = ['style', 'finish', 'finishStrength', 'rotation', 'artSize', 'acrylicHole', 'acrylicOutlineWidth', 'acrylicOutlineColor', 'acrylicOutlineOpacity', 'acrylicBackgroundBrightness', 'fit', 'zoom'] as const satisfies readonly (keyof ItemSettings)[];
 

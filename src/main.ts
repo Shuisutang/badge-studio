@@ -1,4 +1,7 @@
 import './styles.css';
+import { bindCrop } from './ui/crop';
+import { initPrint } from './ui/print';
+import { EditHistory } from './model/history';
 import { automaticTint, rgbToHex } from './color/color';
 import { download, exportSheet, exportSingle, exportZip, ZIP_NAME } from './export/export';
 import { decodeForEditing, decodeLogo } from './image/load';
@@ -26,6 +29,12 @@ const previewCanvas = $<HTMLCanvasElement>('preview');
 const previewCtx = previewCanvas.getContext('2d')!;
 const eyedropper = new Eyedropper(previewCanvas, () => store.selected, () => paintNow());
 controls.attachEyedropper(eyedropper);
+bindCrop(previewCanvas, store, () => eyedropper.active);
+$('foldGallery').onclick = () => {
+  const folded = document.querySelector('.workspace')!.classList.toggle('folded');
+  $('foldGallery').setAttribute('aria-expanded', String(!folded));
+  $('foldGallery').textContent = folded ? '展开陈列' : '收起陈列';
+};
 const sheetLayoutUi = new SheetLayoutControl(store);
 
 // ---------- preview ----------
@@ -64,6 +73,9 @@ function syncHeader(): void {
   $('previewEmpty').hidden = !!it;
   previewCanvas.hidden = !it;
   $('previewActions').hidden = !it;
+  $('cropBar').hidden = !it;
+  $('foldGallery').hidden = !it;
+  $('gallery').classList.toggle('single', n < 2);
   $('gallery').hidden = !it;
   $('view3d').hidden = !it;
   $('prevItem').hidden = $('nextItem').hidden = n < 2;
@@ -82,7 +94,7 @@ function syncHeader(): void {
   const inSheet = store.exportItems.length;
   $('toggleAllExport').textContent = n && inSheet === n ? '全部移出拼图' : '全部加入拼图';
   $('sheet').textContent = `▦ 导出展示拼图${n > 1 ? `（${inSheet}）` : ''}`;
-  for (const id of ['view3d', 'download', 'sheet', 'zipAll', 'moveLeft', 'moveRight', 'clearAll', 'prevItem', 'nextItem', 'deleteCurrent', 'toggleAllExport'])
+  for (const id of ['view3d', 'printOpen', 'download', 'sheet', 'zipAll', 'moveLeft', 'moveRight', 'clearAll', 'prevItem', 'nextItem', 'deleteCurrent', 'toggleAllExport'])
     ($(id) as HTMLButtonElement).disabled = !it;
   ($('prevItem') as HTMLButtonElement).disabled = n < 2;
   ($('nextItem') as HTMLButtonElement).disabled = n < 2;
@@ -133,7 +145,8 @@ store.subscribe((c: Change) => {
       break;
   }
   if (!('live' in c && c.live)) {
-    scheduleSave();
+    if (!restoring && !history.applying) history.record(c.kind === 'selection');
+    if (!history.applying) scheduleSave();
     sheetLayoutUi.schedule();
   }
 });
@@ -164,7 +177,7 @@ async function loadFiles(list: Iterable<File>): Promise<void> {
     if (skipped) toast('没有可用的图片文件（支持 JPG / PNG / WebP / GIF）');
     return;
   }
-  if (loading) {
+  if (loading || locked) {
     toast('上一批还在读取，请稍等');
     return;
   }
@@ -216,7 +229,7 @@ $('addImages').addEventListener('click', () => $<HTMLInputElement>('files').clic
 $('loadDemo').addEventListener('click', addDemo);
 
 new MusicSearch(async (file, signal) => {
-  if (loading) throw new Error('还有图片正在读取，请稍等');
+  if (loading || locked) throw new Error('还有图片正在读取，请稍等');
   loading = true;
   setBusy('正在导入曲绘…');
   try {
@@ -254,7 +267,7 @@ $<HTMLInputElement>('replacementFile').addEventListener('change', (e) => {
 });
 
 async function replaceImage(file: File, id: string): Promise<void> {
-  if (loading) { toast('上一张图片还在读取，请稍等'); return; }
+  if (loading || locked) { toast('上一张图片还在读取，请稍等'); return; }
   if (!looksLikeImage(file)) { toast('请选择 JPG / PNG / WebP / GIF 图片'); return; }
   loading = true;
   setBusy('正在更换图片…');
@@ -337,6 +350,11 @@ $('clearMarkLogo').addEventListener('click', () => store.setMark(null));
 
 // ---------- actions ----------
 async function busy<T>(label: string, fn: () => Promise<T>): Promise<T | undefined> {
+  if (locked || loading || restoring) {
+    toast('请等待当前操作完成');
+    return;
+  }
+  lockEditor(true);
   setBusy(label);
   try {
     return await fn();
@@ -345,8 +363,10 @@ async function busy<T>(label: string, fn: () => Promise<T>): Promise<T | undefin
     return undefined;
   } finally {
     setBusy(null);
+    lockEditor(false);
   }
 }
+initPrint(store, busy);
 $('download').addEventListener('click', () => {
   const it = store.selected;
   if (it) void busy(`正在导出 ${store.globals.resolution}px…`, () => exportSingle(it, store.globals, store.mark));
@@ -394,14 +414,15 @@ $('clearAll').addEventListener('click', () => {
 });
 
 // ---------- autosave ----------
-let saveTimer = 0;
+let saveSequence = 0;
 let restoring = true;
 function scheduleSave(): void {
   if (restoring) return;
-  clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(saveNow, 600);
+  void saveNow();
 }
 async function saveNow(): Promise<void> {
+  const sequence = ++saveSequence;
+  $('saveState').textContent = '正在保存…';
   const real = store.items.filter((i) => !i.isDemo && i.blob);
   const blobs = new Map(real.map((i) => [i.id, i.blob!] as const));
   try {
@@ -410,9 +431,15 @@ async function saveNow(): Promise<void> {
       blobs,
       { globals: store.globals, selectedId: store.selected?.id ?? null, markBlob: store.markBlob, markName: store.markName },
     );
+    if (sequence !== saveSequence) return;
     $('saveState').textContent = real.length ? `已自动保存 ${real.length} 张（仅本机）` : '自动保存在本机';
-  } catch {
-    $('saveState').textContent = '本机自动保存不可用';
+  } catch (err) {
+    if (sequence !== saveSequence) return;
+    const message = err instanceof autosave.SaveConflict
+      ? '另一标签页已更新存档，本页暂停保存。请先导出作品再刷新。'
+      : '本机自动保存不可用';
+    $('saveState').textContent = message;
+    toast(message, 6000);
   }
 }
 
@@ -473,12 +500,43 @@ async function restore(): Promise<void> {
   }
 }
 
+const history = new EditHistory(store);
+let locked = false;
+function lockEditor(active: boolean) {
+  locked = active;
+  document.querySelector<HTMLElement>('main')!.inert = active;
+  document.querySelector<HTMLElement>('.history-tools')!.inert = active;
+}
+
+async function stepHistory(redo: boolean) {
+  if (locked || restoring || loading || preview3d.isOpen || eyedropper.active || document.querySelector('dialog[open]')) return;
+  lockEditor(true);
+  try {
+    if (await history.step(redo)) scheduleSave();
+  } catch {
+    toast('无法恢复图片，请重试');
+  } finally {
+    lockEditor(false);
+  }
+}
+$('undo').onclick = () => void stepHistory(false);
+$('redo').onclick = () => void stepHistory(true);
+document.addEventListener('keydown', e => {
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z') return;
+  if ((e.target as HTMLElement).closest('input:not([type=range]),textarea,[contenteditable]')) return;
+  e.preventDefault();
+  void stepHistory(e.shiftKey);
+});
+
 initSettingsSheet();
 
 controls.syncGlobals();
 controls.syncItem();
 syncHeader();
+lockEditor(true);
 void restore().finally(() => {
+  lockEditor(false);
+  history.reset();
   restoring = false;
   document.documentElement.dataset.ready = '1';
 });

@@ -158,7 +158,8 @@ export class Store {
 
   /** Replace everything at once (restore from autosave). */
   hydrate(items: BadgeItem[], globals: GlobalSettings, selectedId: string | null): void {
-    this.items.forEach(releaseItem);
+    const retained = new Set(items.map(item => item.preview));
+    for (const item of this.items) if (!retained.has(item.preview)) releaseItem(item);
     this.items = items;
     this.globals = globals;
     this.selectedId = items.some((i) => i.id === selectedId) ? selectedId : (items[0]?.id ?? null);

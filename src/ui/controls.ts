@@ -3,8 +3,7 @@ import { LOOK_PRESETS, matchPreset } from '../model/presets';
 import { DEFAULT_ITEM, TILT_PRESET } from '../model/defaults';
 import type { Store } from '../model/store';
 import type { BadgeItem, GlobalSettings, ItemSettings, MarkColorMode, MarkMode, MarkPosition, OverlayMode, PreviewBg } from '../model/types';
-import { ACRYLIC_ART_BASE, ACRYLIC_FACE, BADGE_FACE, artPanelGeometry, panRange, tinRing } from '../render/geometry';
-import { ACRYLIC_LIGHT } from '../render/lighting';
+import { cropRange } from './crop';
 import { $ } from './dom';
 import { guardRotationSlider } from './rotation';
 import { ColorPanel } from './colorPanel';
@@ -82,6 +81,9 @@ export class Controls {
   }
 
   private bindItemButtons(): void {
+    for (const button of document.querySelectorAll<HTMLButtonElement>('[data-finish]')) {
+      button.onclick = () => this.patchItem({ finish: button.dataset.finish as ItemSettings['finish'] });
+    }
     document.querySelectorAll<HTMLButtonElement>('[data-style]').forEach((b) =>
       // The angle is kept when switching style (only 旋转 applies it). Choosing
       // 旋转 with no angle yet applies the official-photo preset.
@@ -188,6 +190,10 @@ export class Controls {
     document.querySelectorAll<HTMLInputElement>('input[data-item],#acrylicOutlineColor').forEach((i) => (i.disabled = disabled));
     if (!it) return;
     const st = it.settings;
+    for (const button of document.querySelectorAll<HTMLButtonElement>('[data-finish]')) {
+      button.setAttribute('aria-pressed', String(st.finish === button.dataset.finish));
+    }
+    $('finishOptions').hidden = st.finish === 'standard';
     document.querySelectorAll<HTMLButtonElement>('[data-style]').forEach((b) => {
       const on = b.dataset.style === st.style;
       b.classList.toggle('active', on);
@@ -235,20 +241,15 @@ export class Controls {
   }
 
   private syncPanHint(it: BadgeItem): void {
-    const acrylic = it.settings.style === 'acrylic';
-    const face = acrylic ? ACRYLIC_FACE : BADGE_FACE;
-    const ring = acrylic ? ACRYLIC_LIGHT.border : tinRing(it.settings.style, this.store.globals.ring);
-    const box = { x: 0, y: 0, w: face.w - 2 * ring, h: face.h - 2 * ring };
-    const panel = artPanelGeometry(it.settings.style, it.settings.rotation,
-      it.settings.artSize * (acrylic ? ACRYLIC_ART_BASE : 1), box, 0,
-      acrylic ? face.w - 8 : face.w, it.settings.zoom);
-    const r = panRange(it.preview.width, it.preview.height,
-      { x: 0, y: 0, w: panel.panelW, h: panel.panelH },
-      { ...it.settings, zoom: Math.max(100, it.settings.zoom) });
+    const r = cropRange(it, this.store.globals.ring);
     const canX = r.x > 0.5;
     const canY = r.y > 0.5;
     $<HTMLInputElement>('offsetX').disabled = !canX;
     $<HTMLInputElement>('offsetY').disabled = !canY;
+    $('cropHint').textContent = canX || canY ? '拖动主图调整位置' : '放大后可拖动主图';
+    $('cropValue').textContent = it.settings.zoom + '%';
+    $<HTMLButtonElement>('zoomLess').disabled = it.settings.zoom <= 75;
+    $<HTMLButtonElement>('zoomMore').disabled = it.settings.zoom >= 180;
     $('panHint').textContent =
       canX || canY ? '裁切和位置只影响当前图片' : '图片刚好铺满，放大主图后才能移动位置';
   }

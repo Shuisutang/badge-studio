@@ -11,6 +11,8 @@ export type MarkColorMode = 'white' | 'black' | 'custom';
 /** Settings that belong to one artwork. Switching images never touches another item's values. */
 export interface ItemSettings {
   style: BadgeStyle;
+  finish: 'standard' | 'matte' | 'gloss' | 'holo';
+  finishStrength: number;
   /** -30 … 30 degrees. Kept for every style but only applied to the tilted (旋转) badge. */
   rotation: number;
   /** 65 … 110 (%) size of the centre artwork panel. */

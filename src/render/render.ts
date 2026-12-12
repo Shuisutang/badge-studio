@@ -39,6 +39,8 @@ export interface RenderInput {
    * the texture for the 3D preview, where real lights do that job.
    */
   printOnly?: boolean;
+  /** Flat artwork at physical trim size, distinct from the 3D texture. */
+  artwork?: boolean;
   /** Tin print-only: reserve an uncut margin for one continuous front/side sheet. */
   bleed?: number;
   /** acrylic only: just the art panel's alpha footprint (for the back white-ink layer in 3D) */
@@ -59,6 +61,29 @@ function drawImageFit(ctx: Ctx, input: RenderInput, x: number, y: number, w: num
   const r = fitRect(src.width, src.height, { x, y, w, h }, p, zoomMul);
   if (!r) return;
   ctx.drawImage(src.source, r.x, r.y, r.w, r.h);
+  if (input.artwork && layer === 'outer' && settings.style !== 'acrylic' && input.bleed) {
+    extendBackground(ctx, src, r, input.bleed);
+  }
+}
+
+// Keep the crop relative to the finished face. Use the real source beyond
+// trim first, reflecting only where the source runs out in the bleed area.
+function extendBackground(ctx: Ctx, src: Drawable, rect: Rect, bleed: number) {
+  const face = BADGE_FACE;
+  const left = Math.floor((face.x - bleed - rect.x) / rect.w);
+  const right = Math.ceil((face.x + face.w + bleed - rect.x) / rect.w);
+  const top = Math.floor((face.y - bleed - rect.y) / rect.h);
+  const bottom = Math.ceil((face.y + face.h + bleed - rect.y) / rect.h);
+  for (let row = top; row < bottom; row++) {
+    for (let col = left; col < right; col++) {
+      if (row === 0 && col === 0) continue;
+      ctx.save();
+      ctx.translate(rect.x + (col + 0.5) * rect.w, rect.y + (row + 0.5) * rect.h);
+      ctx.scale(col % 2 ? -1 : 1, row % 2 ? -1 : 1);
+      ctx.drawImage(src.source, -rect.w / 2, -rect.h / 2, rect.w, rect.h);
+      ctx.restore();
+    }
+  }
 }
 
 const MARK_FONT = (sz: number) => `600 ${sz}px "Arial", "Noto Sans SC", "Microsoft YaHei", sans-serif`;
@@ -98,8 +123,8 @@ function drawCopyright(ctx: Ctx, input: RenderInput, x: number, y: number, w: nu
       const col = g.markColorMode === 'white' ? '#ffffff' : g.markColorMode === 'black' ? '#111111' : g.markColor;
       ctx.fillStyle = col;
       ctx.shadowColor = g.markColorMode === 'black' ? 'rgba(255,255,255,.22)' : 'rgba(0,0,0,.25)';
-      ctx.shadowBlur = 2;
-      ctx.shadowOffsetY = 0.5;
+      ctx.shadowBlur = input.artwork ? 0 : 2;
+      ctx.shadowOffsetY = input.artwork ? 0 : 0.5;
       ctx.fillText(raw, anchorX, anchorY);
     }
   }
@@ -215,13 +240,21 @@ function artOutline(ctx: Ctx, input: RenderInput, px: number, py: number, pw: nu
   sil.width = sil.height = ring.width = ring.height = 0;
 }
 
+function prepareCanvas(ctx: Ctx, input: RenderInput, dim: number, face: Rect): number {
+  ctx.resetTransform();
+  ctx.clearRect(0, 0, dim, dim);
+  const margin = input.bleed ?? 0;
+  const scale = dim / (input.artwork ? face.w + 2 * margin : DESIGN);
+  ctx.setTransform(scale, 0, 0, scale, input.artwork ? (margin - face.x) * scale : 0,
+    input.artwork ? (margin - face.y) * scale : 0);
+  return scale;
+}
+
 /** Flat, transparent acrylic plate with a light-catching rim; no metal, no dark slab. */
 function drawAcrylic(ctx: Ctx, input: RenderInput, dim: number): void {
   const g = input.globals;
   const s = input.settings;
-  const scale = dim / DESIGN;
-  ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  ctx.clearRect(0, 0, DESIGN, DESIGN);
+  const scale = prepareCanvas(ctx, input, dim, ACRYLIC_FACE);
   ctx.save();
   const { x, y, w, h } = ACRYLIC_FACE;
   const A = ACRYLIC_LIGHT;
@@ -271,7 +304,7 @@ function drawAcrylic(ctx: Ctx, input: RenderInput, dim: number): void {
   rr(ctx, x + rim, y + rim, w - rim * 2, h - rim * 2, 1);
   ctx.clip();
   const band = A.band;
-  if ('filter' in ctx) ctx.filter = `blur(${(band.blur * dim) / DESIGN}px)`;
+  if (!input.artwork && 'filter' in ctx) ctx.filter = `blur(${(band.blur * dim) / DESIGN}px)`;
   const cutout = hasTransparency(input.src.source);
   if (cutout) {
     const box = { x: x + rim, y: y + rim, w: w - rim * 2, h: h - rim * 2 };
@@ -342,9 +375,7 @@ function drawAcrylic(ctx: Ctx, input: RenderInput, dim: number): void {
 function drawBadge(ctx: Ctx, input: RenderInput, dim: number): void {
   const g = input.globals;
   const s = input.settings;
-  const scale = dim / DESIGN;
-  ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  ctx.clearRect(0, 0, DESIGN, DESIGN);
+  prepareCanvas(ctx, input, dim, BADGE_FACE);
   ctx.save();
   const { x, y, w, h } = BADGE_FACE;
   const bleed = input.printOnly ? Math.max(0, input.bleed ?? 0) : 0;
@@ -370,20 +401,23 @@ function drawBadge(ctx: Ctx, input: RenderInput, dim: number): void {
   // Reserve source pixels outside the trim on the same large sheet. The 3D
   // face and side then sample adjacent areas of this single image.
   ctx.save();
-  if (bleed) { ctx.beginPath(); ctx.rect(sheet.x, sheet.y, sheet.w, sheet.h); }
+  if (bleed || input.artwork) { ctx.beginPath(); ctx.rect(sheet.x, sheet.y, sheet.w, sheet.h); }
   else rr(ctx, x, y, w, h, r);
   ctx.clip();
   // Fix (B4): print on white stock, so transparent PNGs don't turn the badge
   // face see-through. Opaque artwork covers this completely (no visual change).
   ctx.fillStyle = '#fff';
   ctx.fillRect(sheet.x, sheet.y, sheet.w, sheet.h);
-  drawImageFit(ctx, input, sheet.x, sheet.y, sheet.w, sheet.h, (g.outerZoom / 100) * TIN_OUTER_K, 'outer');
-  const wash = ctx.createLinearGradient(x, y, x, y + h);
-  wash.addColorStop(0, 'rgba(255,255,255,.05)');
-  wash.addColorStop(0.35, 'rgba(255,255,255,.015)');
-  wash.addColorStop(1, 'rgba(255,255,255,.02)');
-  ctx.fillStyle = wash;
-  ctx.fillRect(sheet.x, sheet.y, sheet.w, sheet.h);
+  const crop = input.artwork ? BADGE_FACE : sheet;
+  drawImageFit(ctx, input, crop.x, crop.y, crop.w, crop.h, (g.outerZoom / 100) * TIN_OUTER_K, 'outer');
+  if (!input.artwork) {
+    const wash = ctx.createLinearGradient(x, y, x, y + h);
+    wash.addColorStop(0, 'rgba(255,255,255,.05)');
+    wash.addColorStop(0.35, 'rgba(255,255,255,.015)');
+    wash.addColorStop(1, 'rgba(255,255,255,.02)');
+    ctx.fillStyle = wash;
+    ctx.fillRect(sheet.x, sheet.y, sheet.w, sheet.h);
+  }
   ctx.restore();
 
   // Outer-ring tint. The clear window always follows the real centre panel
@@ -393,11 +427,11 @@ function drawBadge(ctx: Ctx, input: RenderInput, dim: number): void {
   // panel > 100% the even-odd path painted tint outside the rounded corners.
   if (g.overlayAlpha > 0) {
     ctx.save();
-    if (bleed) { ctx.beginPath(); ctx.rect(sheet.x, sheet.y, sheet.w, sheet.h); }
+    if (bleed || input.artwork) { ctx.beginPath(); ctx.rect(sheet.x, sheet.y, sheet.w, sheet.h); }
     else rr(ctx, x, y, w, h, r);
     ctx.clip();
     ctx.beginPath();
-    if (bleed) ctx.rect(sheet.x, sheet.y, sheet.w, sheet.h);
+    if (bleed || input.artwork) ctx.rect(sheet.x, sheet.y, sheet.w, sheet.h);
     else roundedSubpath(ctx, x, y, w, h, r);
     panelSubpath(ctx, s, inner, innerR, w);
     ctx.clip('evenodd');
@@ -409,20 +443,22 @@ function drawBadge(ctx: Ctx, input: RenderInput, dim: number): void {
       ctx.fillStyle = `rgba(255,255,255,${TIN_RING_LIFT * (g.overlayAlpha / 100)})`;
       ctx.fillRect(sheet.x, sheet.y, sheet.w, sheet.h);
     }
-    const rg = ctx.createLinearGradient(x, y, x + w, y + h);
-    rg.addColorStop(0, 'rgba(255,255,255,.09)');
-    rg.addColorStop(0.52, 'rgba(255,255,255,0)');
-    rg.addColorStop(1, 'rgba(0,0,0,.045)');
-    ctx.fillStyle = rg;
-    ctx.fillRect(sheet.x, sheet.y, sheet.w, sheet.h);
+    if (!input.artwork) {
+      const rg = ctx.createLinearGradient(x, y, x + w, y + h);
+      rg.addColorStop(0, 'rgba(255,255,255,.09)');
+      rg.addColorStop(0.52, 'rgba(255,255,255,0)');
+      rg.addColorStop(1, 'rgba(0,0,0,.045)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(sheet.x, sheet.y, sheet.w, sheet.h);
+    }
     ctx.restore();
   }
 
   ctx.save();
-  if (bleed) { ctx.beginPath(); ctx.rect(sheet.x, sheet.y, sheet.w, sheet.h); }
+  if (bleed || input.artwork) { ctx.beginPath(); ctx.rect(sheet.x, sheet.y, sheet.w, sheet.h); }
   else rr(ctx, x, y, w, h, r);
   ctx.clip();
-  drawArtPanel(ctx, input, inner, innerR, { outerLimit: w });
+  drawArtPanel(ctx, input, inner, innerR, { outerLimit: w, noShade: input.artwork, noTiltShadow: input.artwork });
   ctx.restore();
 
   if (!input.printOnly) {

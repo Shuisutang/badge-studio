@@ -59,6 +59,7 @@ describe('file names', () => {
     expect(safeFileName('...')).toBe('图片');
   });
   it('de-duplicates zip entries', () => {
+    expect(uniqueNames(['A', 'A', 'A (2)'], '.png')).toEqual(['A.png', 'A (2).png', 'A (2) (2).png']);
     expect(uniqueNames(['a', 'A', 'b', 'a'], '.png')).toEqual(['a.png', 'A (2).png', 'b.png', 'a (3).png']);
   });
   it('baseName drops the extension', () => {

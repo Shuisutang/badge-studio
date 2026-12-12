@@ -28,6 +28,11 @@ export class Preview3D {
   private readonly stage = $('m3dStage');
 
   constructor(private readonly store: Store) {
+    store.subscribe(change => {
+      if (this.viewer && change.kind === 'item' && store.selected?.id === change.id) {
+        this.viewer.setFinish(store.selected.settings);
+      }
+    });
     $('view3d').addEventListener('click', () => void this.open());
     $('m3dClose').addEventListener('click', () => this.close());
     $('m3dReset').addEventListener('click', () => this.viewer?.resetView());
@@ -72,6 +77,8 @@ export class Preview3D {
       sidePrint,
       inkMask,
       style: it.settings.style,
+      finish: it.settings.finish,
+      finishStrength: it.settings.finishStrength,
       radius: g.radius,
       hole: it.settings.acrylicHole,
       bevel: g.threeDEnabled ? g.bevel / 100 : 0,
@@ -89,6 +96,8 @@ export class Preview3D {
     }
     this.lastFocus = document.activeElement as HTMLElement | null;
     this.modal.hidden = false;
+    document.querySelector<HTMLElement>('main')!.inert = true;
+    document.querySelector<HTMLElement>('header')!.inert = true;
     document.body.style.overflow = 'hidden';
     $('m3dTitle').textContent = `3D 预览 · ${this.store.selected?.name ?? ''}`;
     $('m3dClose').focus();
@@ -99,6 +108,7 @@ export class Preview3D {
       if (!this.isOpen) return;
       if (this.viewer) this.viewer.update(input);
       else this.viewer = mod.createViewer(this.stage, input);
+      if (this.store.selected) this.viewer.setFinish(this.store.selected.settings);
       this.modal.dataset.ready = '1';
     } catch (err) {
       this.loading = null;
@@ -112,6 +122,8 @@ export class Preview3D {
   close(): void {
     if (this.modal.hidden) return;
     this.modal.hidden = true;
+    document.querySelector<HTMLElement>('main')!.inert = false;
+    document.querySelector<HTMLElement>('header')!.inert = false;
     delete this.modal.dataset.ready;
     document.body.style.overflow = '';
     // free the GPU while closed; reopening rebuilds in well under a second

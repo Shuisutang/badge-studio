@@ -96,12 +96,13 @@ export function safeFileName(name: string): string {
 
 /** Unique names for a set of exports (zip entries must not collide). */
 export function uniqueNames(names: string[], suffix: string): string[] {
-  const seen = new Map<string, number>();
+  const used = new Set<string>();
   return names.map((n) => {
     const base = safeFileName(n);
-    const k = base.toLowerCase();
-    const c = seen.get(k) ?? 0;
-    seen.set(k, c + 1);
-    return c === 0 ? `${base}${suffix}` : `${base} (${c + 1})${suffix}`;
+    let candidate = base;
+    let index = 2;
+    while (used.has(candidate.toLowerCase())) candidate = `${base} (${index++})`;
+    used.add(candidate.toLowerCase());
+    return candidate + suffix;
   });
 }

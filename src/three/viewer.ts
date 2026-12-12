@@ -7,6 +7,7 @@
  * print sitting on its back face. A studio environment map makes highlights
  * slide across the surface as you drag.
  */
+import type { ItemSettings } from '../model/types';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { ACRYLIC_FACE, ACRYLIC_HOLE, BADGE_FACE, DESIGN, SQUARE_CORNER } from '../render/geometry';
@@ -15,7 +16,29 @@ import { faceUv, projectToRoundedRect, roundedRectSdf, tinHeight, tinWallUv, TIN
 import { roundedShape } from './modelGeometry';
 import { createTinBack } from './tinBack';
 
-export interface ViewerInput {
+type Finish = Pick<ItemSettings, 'finish' | 'finishStrength'>;
+
+function applyFinish(mat: THREE.MeshPhysicalMaterial, input: Finish) {
+  const k = input.finishStrength / 100;
+  if (!k || input.finish === 'standard') return;
+  if (input.finish === 'matte') {
+    mat.roughness += (0.83 - mat.roughness) * k;
+    mat.clearcoat *= 1 - k;
+    mat.clearcoatRoughness = 0.65 * k;
+    return;
+  }
+  mat.roughness *= 1 - 0.83 * k;
+  mat.clearcoat += (1 - mat.clearcoat) * k;
+  mat.clearcoatRoughness *= 1 - 0.85 * k;
+  if (input.finish === 'holo') {
+    mat.iridescence = k;
+    mat.iridescenceIOR = 1.65;
+    mat.iridescenceThicknessRange = [140, 490];
+    mat.specularIntensity += (1 - mat.specularIntensity) * k;
+  }
+}
+
+export interface ViewerInput extends Finish {
   /** print-only render on the 960 design canvas (any resolution, square) */
   print: HTMLCanvasElement;
   /** Tin side wrap uses the same artwork with the front watermark omitted. */
@@ -35,6 +58,7 @@ export interface ViewerInput {
 
 export interface Viewer {
   update(input: ViewerInput): void;
+  setFinish(input: Finish): void;
   resetView(): void;
   flip(): void;
   dispose(): void;
@@ -153,7 +177,38 @@ export function createViewer(host: HTMLElement, first: ViewerInput): Viewer {
   let disposables: { dispose(): void }[] = [];
   const info = { frames: 0, triangles: 0, style: '', camera: [] as number[] };
 
+  // Retain the uncoated parameters so slider changes never accumulate.
+  const surfaces = new Map<THREE.MeshPhysicalMaterial, THREE.MeshPhysicalMaterialParameters>();
+  function trackSurface(mat: THREE.MeshPhysicalMaterial) {
+    const { roughness, clearcoat, clearcoatRoughness, iridescence, specularIntensity } = mat;
+    surfaces.set(mat, { roughness, clearcoat, clearcoatRoughness, iridescence, specularIntensity });
+    // Diffraction bands follow the reflection vector, so the colour travels
+    // with the viewing angle even across the nearly flat centre of a badge.
+    mat.onBeforeCompile = shader => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+        #ifdef USE_IRIDESCENCE
+          vec3 filmRay = reflect(-normalize(vViewPosition), normal);
+          float order = dot(filmRay, vec3(0.86, -0.51, 0.0));
+          float phase = 24.0 * order;
+          vec3 spectrum = 0.5 + 0.5 * cos(phase + vec3(0.0, 2.0944, 4.1888));
+          float band = smoothstep(-0.8, 1.0, cos(order * 13.0 + 0.6));
+          outgoingLight += iridescence * (0.06 + 0.28 * band) * spectrum;
+        #endif
+        #include <opaque_fragment>
+      `);
+    };
+  }
+
+  function setFinish(input: Finish) {
+    for (const [mat, original] of surfaces) {
+      mat.setValues(original);
+      applyFinish(mat, input);
+    }
+    dirty = true;
+  }
+
   function clearModel(): void {
+    surfaces.clear();
     for (const d of disposables) d.dispose();
     disposables = [];
     pivot.clear();
@@ -171,6 +226,7 @@ export function createViewer(host: HTMLElement, first: ViewerInput): Viewer {
     info.style = input.style;
     if (input.style === 'acrylic') buildAcrylic(input, texture);
     else buildTin(input, texture);
+    setFinish(input);
     info.triangles = 0;
     pivot.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -211,6 +267,8 @@ export function createViewer(host: HTMLElement, first: ViewerInput): Viewer {
       wuv.setXY(i, u, v);
     }
     const wallMat = mat.clone();
+    trackSurface(mat);
+    trackSurface(wallMat);
     if (input.sidePrint) {
       const sideMap = new THREE.CanvasTexture(input.sidePrint);
       sideMap.colorSpace = map.colorSpace;
@@ -265,6 +323,7 @@ export function createViewer(host: HTMLElement, first: ViewerInput): Viewer {
       envMapIntensity: 0.85,
     });
     // The cut edge is subtly less polished than the faces, and catches the strip lights.
+    trackSurface(mat);
     const edgeMat = mat.clone();
     edgeMat.roughness = 0.085;
     edgeMat.envMapIntensity = 1.25;
@@ -407,6 +466,7 @@ export function createViewer(host: HTMLElement, first: ViewerInput): Viewer {
 
   return {
     info,
+    setFinish,
     update(input) {
       build(input);
       dirty = true;

@@ -19,6 +19,10 @@
         </div>
       </div>
       <span class="head-note">无需 PSD · 图片只在你的浏览器中处理 · <span id="saveState">自动保存在本机</span></span>
+      <div class="history-tools" hidden>
+        <button type="button" class="btn small" id="undo" title="Ctrl + Z">撤销</button>
+        <button type="button" class="btn small" id="redo" title="Ctrl + Shift + Z">重做</button>
+      </div>
     </header>
 
     <div id="modal3d" class="modal3d" role="dialog" aria-modal="true" aria-labelledby="m3dTitle" hidden>
@@ -33,13 +37,51 @@
       <div class="m3d-stage" id="m3dStage">
         <div class="m3d-loading" id="m3dLoading"><span class="spinner" aria-hidden="true"></span>正在加载 3D…</div>
       </div>
-      <p class="m3d-note">实时光照预览，仅供查看材质；导出的仍是 2D 样机图。</p>
+      <div class="m3d-film">
+        <div class="label" id="filmTitle">表面覆膜</div>
+        <div class="film-options" role="group" aria-labelledby="filmTitle">
+          <button data-finish="standard" type="button">原样</button>
+          <button data-finish="matte" type="button">哑光</button>
+          <button data-finish="gloss" type="button">亮膜</button>
+          <button data-finish="holo" type="button">镭射</button>
+        </div>
+        <div id="finishOptions" hidden>
+          <div class="label"><label for="finishStrength">覆膜强度</label><output id="finishStrength-v"></output></div>
+          <input type="range" id="finishStrength" data-item="finishStrength" min="0" max="100" data-unit="%" />
+        </div>
+      </div>
+      <p class="m3d-note">覆膜仅在 3D 预览中显示</p>
     </div>
 
+    <dialog id="printDialog" aria-labelledby="printTitle">
+      <form id="printForm">
+        <div class="print-head">
+          <h2 id="printTitle">导出印刷图</h2>
+          <button class="btn small" id="printClose" type="button">关闭</button>
+        </div>
+        <div id="printProof">
+          <canvas id="printCanvas" width="640" height="640" aria-label="平面印刷图预览"></canvas>
+          <span id="trimGuide"></span>
+        </div>
+        <p class="note">虚线为成品边界，仅供预览。尺寸为示例，请按厂家模板填写。</p>
+        <div class="print-fields">
+          <label>成品边长 mm<input id="trimMm" type="number" min="10" max="300" step="0.1" value="58" required /></label>
+          <label>单边出血 mm<input id="bleedMm" type="number" min="0" max="20" step="0.1" value="3" required /></label>
+          <label>分辨率 DPI<select id="printDpi"><option>300</option><option>600</option></select></label>
+        </div>
+        <output id="printSize"></output>
+        <p class="note" id="printNote"></p>
+        <p class="note" id="printQuality"></p>
+        <div class="print-buttons">
+          <button class="btn primary" id="printSingle" type="submit">导出这张 PNG</button>
+          <button class="btn" id="printBatch" type="submit">打包勾选项</button>
+        </div>
+      </form>
+    </dialog>
     <main class="layout is-empty">
       <aside class="side" aria-label="设置" hidden>
         <section class="panel upload-panel" aria-labelledby="h-upload">
-          <h2 id="h-upload">01 / 导入插画 <small>支持多张 · 拖入 · 粘贴</small></h2>
+          <h2 id="h-upload">导入插画 <small>支持多张 · 拖入 · 粘贴</small></h2>
           <button id="drop" class="drop" type="button" aria-controls="files">
             <span id="uploadIcon" class="upload-ic" aria-hidden="true">＋</span>
             <b id="uploadLabel">上传图片</b>
@@ -57,6 +99,7 @@
             <button type="button" class="sheet-handle" id="sheetToggle" aria-expanded="true" aria-controls="settings">
               <span class="grip" aria-hidden="true"></span><span class="sr-only">展开/收起设置</span>
             </button>
+            <button type="button" id="mobileExport" class="btn primary">导出</button>
             <div class="tabs" role="tablist" aria-label="设置分组">
               <button type="button" role="tab" class="tab active" data-tab="style" aria-selected="true" aria-controls="p-style" id="tab-style">款式</button>
               <button type="button" role="tab" class="tab" data-tab="color" aria-selected="false" aria-controls="p-color" id="tab-color">叠色</button>
@@ -65,7 +108,7 @@
           </div>
 
           <section class="panel tab-panel active" id="p-style" role="tabpanel" aria-labelledby="tab-style" data-panel="style">
-            <h2>02 / 款式 <small>每张图片独立</small></h2>
+            <h2>款式 <small>每张图片独立</small></h2>
             <div class="style-switch" role="group" aria-label="样机款式">
               <button class="style-option active" data-style="rounded" type="button" aria-pressed="true"><span class="ico ico-rounded" aria-hidden="true"></span>圆角吧唧</button>
               <button class="style-option" data-style="square" type="button" aria-pressed="false"><span class="ico ico-square" aria-hidden="true"></span>直角吧唧</button>
@@ -160,7 +203,7 @@
           </section>
 
           <section class="panel tab-panel" id="p-color" role="tabpanel" aria-labelledby="tab-color" data-panel="color">
-            <h2>03 / 外圈叠色 <output id="overlayHex">#C9D8EA</output></h2>
+            <h2>外圈叠色 <output id="overlayHex">#C9D8EA</output></h2>
             <div class="swatches" role="radiogroup" aria-label="外圈叠色">
               <button type="button" class="swatch active" role="radio" aria-checked="true" data-overlay="auto"><span class="dot" id="autoDot"></span>自动</button>
               <button type="button" class="swatch" role="radio" aria-checked="false" data-overlay="white"><span class="dot" style="background:#fff"></span>白色</button>
@@ -183,7 +226,7 @@
           </section>
 
           <section class="panel tab-panel" id="p-advanced" role="tabpanel" aria-labelledby="tab-advanced" data-panel="advanced">
-            <h2>04 / 高级 <small>一般不用动</small></h2>
+            <h2>高级 <small>裁切与光影</small></h2>
             <div class="label">外观预设 <small class="muted-small">所有图片共用</small></div>
             <div class="presets" role="group" aria-label="外观预设" id="presets"></div>
 
@@ -260,6 +303,7 @@
               <span class="sub" id="selection">上传图片，开始制作样机</span>
             </div>
             <div class="head-tools">
+              <button id="foldGallery" type="button" class="btn small" aria-expanded="true" aria-controls="gallery">收起陈列</button>
               <span class="chip warn" id="lowRes" hidden></span>
               <div class="toggle-row bg-switch" role="group" aria-label="预览背景">
                 <button class="mode active" data-bg="checkers" type="button" aria-pressed="true" title="透明网格">网格</button>
@@ -293,12 +337,19 @@
             </div>
             <div id="busy" class="busy" hidden><span class="spinner" aria-hidden="true"></span><span id="busyText">处理中…</span></div>
           </div>
+          <div id="cropBar" hidden>
+            <span id="cropHint">拖动调整构图</span>
+            <button type="button" id="zoomLess" aria-label="缩小主图">−</button>
+            <output id="cropValue">100%</output>
+            <button type="button" id="zoomMore" aria-label="放大主图">＋</button>
+            <button type="button" id="cropReset">复位</button>
+          </div>
           <div id="previewActions" class="preview-actions" hidden>
             <button id="download" class="btn primary" type="button">↓ 导出这张 PNG</button>
+            <button id="printOpen" class="btn" type="button" aria-haspopup="dialog">导出印刷图</button>
             <button id="sheet" class="btn" type="button">▦ 导出展示拼图</button>
-            <button id="zipAll" class="btn" type="button">⇩ 全部打包 zip</button>
-            <button id="deleteCurrent" class="btn danger" type="button">删除这张</button>
-            <span class="spacer"></span>
+            <button id="zipAll" class="btn" type="button">⇩ 打包勾选样机</button>
+
             <label class="sr-only" for="resolution">导出分辨率</label>
             <select class="mini-select" id="resolution" title="导出分辨率">
               <option value="1200">1200 px</option>
@@ -310,11 +361,12 @@
 
         <section id="gallery" class="panel gallery" aria-labelledby="h-gallery" hidden>
           <div class="gallery-head">
-            <h2 id="h-gallery">05 / 陈列与导出列表 <span class="count" id="count">0 个</span></h2>
+            <h2 id="h-gallery">作品陈列 <span class="count" id="count">0 个</span></h2>
             <div class="gallery-tools">
               <button type="button" class="btn small" id="moveLeft" aria-label="当前图片前移">← 前移</button>
               <button type="button" class="btn small" id="moveRight" aria-label="当前图片后移">后移 →</button>
               <button type="button" class="btn small" id="toggleAllExport">全部移出拼图</button>
+              <button id="deleteCurrent" class="btn small danger" type="button">删除这张</button>
               <button type="button" class="btn small danger" id="clearAll">清空全部</button>
             </div>
           </div>

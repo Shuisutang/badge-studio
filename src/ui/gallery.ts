@@ -68,6 +68,8 @@ export class Gallery {
       }
       if (this.grid.children[idx] !== t.root) this.grid.insertBefore(t.root, this.grid.children[idx] ?? null);
       t.name.textContent = it.name;
+      t.include.setAttribute('aria-label', `${it.name} 加入拼图和 zip`);
+      t.root.querySelector('.tile-remove')!.setAttribute('aria-label', `删除 ${it.name}`);
       t.main.title = `${it.name}（${it.naturalWidth}×${it.naturalHeight}）`;
     });
     $('count').textContent = `${items.length} 个`;
@@ -152,7 +154,6 @@ export class Gallery {
     main.addEventListener('click', () => this.store.select(it.id));
     const rm = el('button', 'tile-remove', '×');
     rm.type = 'button';
-    rm.setAttribute('aria-label', `删除 ${it.name}`);
     rm.addEventListener('click', (e) => {
       e.stopPropagation();
       this.onRemove(it.id);
@@ -161,7 +162,6 @@ export class Gallery {
     const include = el('input');
     include.type = 'checkbox';
     include.checked = it.settings.exported;
-    include.setAttribute('aria-label', `${it.name} 加入拼图和 zip`);
     include.addEventListener('change', () => this.store.updateItem(it.id, { exported: include.checked }));
     incLabel.append(include, document.createTextNode('拼图'));
     root.append(main, rm, incLabel);

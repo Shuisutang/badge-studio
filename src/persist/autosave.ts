@@ -55,37 +55,38 @@ function done(tx: IDBTransaction): Promise<void> {
   });
 }
 
-function keys(d: IDBDatabase, store: string): Promise<Set<string>> {
-  return new Promise((resolve, reject) => {
-    const req = d.transaction(store).objectStore(store).getAllKeys();
-    req.onsuccess = () => resolve(new Set(req.result as string[]));
-    req.onerror = () => reject(req.error);
-  });
-}
+export class SaveConflict extends Error {}
+let revision = 0;
 
-/**
- * Write the current state. Image blobs live in their own store and are written
- * only when the source changes, so moving a slider only rewrites small records.
- */
+/** Compare and write in the same transaction, including blob membership. */
 export async function save(items: SavedItem[], blobs: Map<string, Blob>, meta: SavedMeta): Promise<void> {
   const d = await db();
-  const knownBlobs = await keys(d, BLOBS);
-  const knownItems = await keys(d, ITEMS);
   const tx = d.transaction([ITEMS, BLOBS, META], 'readwrite');
-  const itemStore = tx.objectStore(ITEMS);
-  const blobStore = tx.objectStore(BLOBS);
-  const keep = new Set(items.map((i) => i.id));
-  for (const id of knownItems) if (!keep.has(id)) itemStore.delete(id);
-  for (const id of knownBlobs) if (!keep.has(id)) blobStore.delete(id);
-  for (const it of items) {
-    const blob = blobs.get(it.id);
-    if (!blob) continue;
-    if (!knownBlobs.has(it.id) || persistedBlobs.get(it.id) !== blob) blobStore.put(blob, it.id);
-    itemStore.put({ ...it, schema: ITEM_SCHEMA }, it.id);
-  }
-  tx.objectStore(META).put(meta, 'meta');
+  const metadata = tx.objectStore(META);
+  const check = metadata.get('revision');
+  let conflict = false;
+  check.onsuccess = () => {
+    if ((check.result ?? 0) !== revision) {
+      conflict = true;
+      return;
+    }
+    const itemStore = tx.objectStore(ITEMS);
+    const blobStore = tx.objectStore(BLOBS);
+    itemStore.clear();
+    for (const id of persistedBlobs.keys()) if (!blobs.has(id)) blobStore.delete(id);
+    for (const item of items) {
+      const blob = blobs.get(item.id);
+      if (!blob) continue;
+      if (persistedBlobs.get(item.id) !== blob) blobStore.put(blob, item.id);
+      itemStore.put({ ...item, schema: ITEM_SCHEMA }, item.id);
+    }
+    metadata.put(meta, 'meta');
+    metadata.put(revision + 1, 'revision');
+  };
   await done(tx);
-  persistedBlobs = new Map(blobs);
+  if (conflict) throw new SaveConflict();
+  revision++;
+  persistedBlobs = blobs;
 }
 
 export async function load(): Promise<{ items: RestoredItem[]; meta: SavedMeta | null }> {
@@ -94,8 +95,10 @@ export async function load(): Promise<{ items: RestoredItem[]; meta: SavedMeta |
   const itemsReq = tx.objectStore(ITEMS).getAll();
   const blobKeysReq = tx.objectStore(BLOBS).getAllKeys();
   const blobsReq = tx.objectStore(BLOBS).getAll();
+  const revisionReq = tx.objectStore(META).get('revision');
   const metaReq = tx.objectStore(META).get('meta');
   await done(tx);
+  revision = revisionReq.result ?? 0;
   const blobMap = new Map<string, Blob>();
   (blobKeysReq.result as string[]).forEach((k, i) => {
     const b = (blobsReq.result as unknown[])[i];
